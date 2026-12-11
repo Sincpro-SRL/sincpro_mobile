@@ -35,12 +35,16 @@ type DeclaredEntity<T extends Entity> = typeof Entity & AnyClass<T>;
  * The criteria that reads the records of `keys` by `field`, over what `asked` says: one page as
  * long as the keys, uncounted.
  */
-function byKeys(asked: Criteria, field: string, keys: readonly ReadKey[]): Criteria {
-  return merge(asked, {
-    selection:
-      keys.length === 1
-        ? { field, operator: "=", value: keys[0] }
-        : { field, operator: "in", value: [...keys] },
+function byKeys<T>(asked: Criteria<T>, field: string, keys: readonly ReadKey[]): Criteria<T> {
+  // The key's name is the entity's `DEFAULT_GET_ID`, a string. Criteria types that name as a
+  // field of T; the cast is the boundary where the string enters.
+  const selection = (
+    keys.length === 1
+      ? { field, operator: "=", value: keys[0] }
+      : { field, operator: "in", value: [...keys] }
+  ) as Criteria<T>["selection"];
+  return merge<T>(asked, {
+    selection,
     pagination: { limit: keys.length },
     count: "none",
   });
@@ -165,11 +169,11 @@ export abstract class EntityReads<Q extends ReadQuery<any>> extends Feature<
     scope: CriteriaFor<EntityOf<Q>> = {},
   ): Promise<Page<EntityOf<Q>>> {
     const entity = this.entityOf(query);
-    const asked = replacedBy(
+    const asked = replacedBy<EntityOf<Q>>(
       matching(metaOf(entity), query.text),
-      query.criteria as Criteria,
+      query.criteria,
     );
-    const page = await this.readsFrom(entity).search(merge(plain(scope) as Criteria, asked));
+    const page = await this.readsFrom(entity).search(merge(plain(scope), asked));
     this.span.set({ "reads.entity": entity.name, "reads.rows": page.length });
     return pageOf(page, entity);
   }
@@ -185,8 +189,11 @@ export abstract class EntityReads<Q extends ReadQuery<any>> extends Feature<
     return pageOf(page, entity);
   }
 
-  private within(scope: CriteriaFor<EntityOf<Q>>, asked: Criteria<EntityOf<Q>>): Criteria {
-    return merge(plain(scope) as Criteria, asked as Criteria);
+  private within(
+    scope: CriteriaFor<EntityOf<Q>>,
+    asked: Criteria<EntityOf<Q>>,
+  ): Criteria<EntityOf<Q>> {
+    return merge(plain(scope), asked);
   }
 
   /** The entity the query asks about: its own (`new CommandSearchEntities(Ticket)`), or its class's (`Search(Ticket)`). */

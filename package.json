@@ -1,6 +1,6 @@
 {
   "name": "@sincpro/mobile",
-  "version": "3.0.1",
+  "version": "4.0.0",
   "description": "Sincpro Mobile framework core: offline-first infra (DB, queue/events, cron), DDD patterns, adapters, AppShell and module-driven composition for React Native",
   "main": "expo/AppEntry.js",
   "types": "./dist/index.d.ts",
@@ -41,8 +41,8 @@
     "@opentelemetry/core": "^2.12.0",
     "@opentelemetry/resources": "^2.12.0",
     "@opentelemetry/sdk-trace": "^2.12.0",
-    "@sincpro/criteria": "^2.5.0",
-    "@sincpro/criteria-react": "^2.5.0",
+    "@sincpro/criteria": "^2.8.1",
+    "@sincpro/criteria-react": "^2.8.1",
     "async-mutex": "^0.5.0",
     "big.js": "^7.0.1",
     "dayjs": "^1.11.21",
@@ -51,7 +51,7 @@
     "tailwind-variants": "^3.2.2"
   },
   "peerDependencies": {
-    "@sincpro/client-framework": "^1.9.0 || ^2.0.0",
+    "@sincpro/client-framework": "^3.12.1",
     "@sincpro/mobile-ui": "^3.3.0",
     "expo-application": "*",
     "expo-background-task": "*",
@@ -87,7 +87,7 @@
     "@gorhom/bottom-sheet": "^5",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@shopify/flash-list": "2.3.2",
-    "@sincpro/client-framework": "^2.5.0",
+    "@sincpro/client-framework": "^3.12.1",
     "@sincpro/mobile-ui": "^3.3.0",
     "@storybook/addon-ondevice-actions": "10.7.1",
     "@storybook/react-native": "10.7.1",
