@@ -1994,20 +1994,20 @@
   resolved "https://registry.yarnpkg.com/@sinclair/typebox/-/typebox-0.27.10.tgz#beefe675f1853f73676aecc915b2bd2ac98c4fc6"
   integrity sha512-MTBk/3jGLNB2tVxv6uLlFh1iu64iYOQ2PbdOSK3NW8JZsmlaOh2q6sdtKowBhfw8QFLmYNzTW4/oK4uATIi6ZA==
 
-"@sincpro/client-framework@^2.5.0":
-  version "2.5.0"
-  resolved "https://registry.yarnpkg.com/@sincpro/client-framework/-/client-framework-2.5.0.tgz#fed4c4cd57b47c5d2a5bd00413eefbb0e1750f5c"
-  integrity sha512-8loyKr7LJx6FyWjCK1Y/tJ2SgtwihkTTi5GNzyFmYZrdR6o2h5mVIZIAg0IZwuR53M6p1YKZIFTkp4wST1V2mg==
+"@sincpro/client-framework@^3.12.1":
+  version "3.12.1"
+  resolved "https://registry.yarnpkg.com/@sincpro/client-framework/-/client-framework-3.12.1.tgz#241151a21418e431bfee82cb7737061592b546b5"
+  integrity sha512-ttaTyboVZcTRKJMZYnIcF0cSIVMWmhs8ta1mXsTrHMqzBFjvRyCIM1rZUCeM/efDsoze3pEy2WTwG1/cSWW/Fw==
 
-"@sincpro/criteria-react@^2.5.0":
-  version "2.5.0"
-  resolved "https://registry.yarnpkg.com/@sincpro/criteria-react/-/criteria-react-2.5.0.tgz#3d3b49991c7492da8b5cfc560294c4408605faac"
-  integrity sha512-s8hWIIASPPJ/cB4DUPI6BH2VWSWBPT4fb0e8WSzowAPy44BvEpxDUoTPyVrHrfHq4tWsW4xHDOoIyeGZSXQ7Fw==
+"@sincpro/criteria-react@^2.8.1":
+  version "2.8.1"
+  resolved "https://registry.yarnpkg.com/@sincpro/criteria-react/-/criteria-react-2.8.1.tgz#4064ff2de6b8e86174e6e8044c863010900c664e"
+  integrity sha512-WWahVRC3/5PH2DE7obS6NrekiWIGGsiAk+098ZzVIkxHQfXJEX94rnyzyAidTSo3QypWZxLZuZz2MeQSN2to5w==
 
-"@sincpro/criteria@^2.5.0":
-  version "2.5.0"
-  resolved "https://registry.yarnpkg.com/@sincpro/criteria/-/criteria-2.5.0.tgz#996c5488c6f422fe0b809a613ea5028ae66dec22"
-  integrity sha512-PaeW6+HE8xXrAuZIpfSTyC7/JQf5KLdLkQmynaWkwfBT6s9Ymqc6k+RBKmyHxyPw23xmJVRkcPHR2C7B8j3p8g==
+"@sincpro/criteria@^2.8.1":
+  version "2.8.1"
+  resolved "https://registry.yarnpkg.com/@sincpro/criteria/-/criteria-2.8.1.tgz#b8ba38a470a0038b9b737407d83d5a1c24eb105f"
+  integrity sha512-cqmwIKU1vooMsbgU8km7zGS+GaB9E5owar/fEGDC8I5zf4Z2L2JSAR1ELCI0CRwuxQX+VsAZrXhzfEj9+Ov9ug==
 
 "@sincpro/mobile-ui@^3.3.0":
   version "3.5.1"
