@@ -25,13 +25,15 @@ export class RepositoriesContainer {
     const repo = this.registry[repositoryKey];
     if (!repo) {
       loggerAdapter.warn(`[RepositoryFacade] Repository not found: ${repositoryKey}`);
-      return Array.isArray(foreignKeyValue) ? new EntityCollection([]) : undefined;
+      return Array.isArray(foreignKeyValue) ? new EntityCollection<any>([]) : undefined;
     }
     if (Array.isArray(foreignKeyValue)) {
       if (remote) {
-        return repo.findByRemoteIdsSync?.(foreignKeyValue) ?? new RemoteEntityCollection([]);
+        return (
+          repo.findByRemoteIdsSync?.(foreignKeyValue) ?? new RemoteEntityCollection<any>([])
+        );
       }
-      return repo.findByIdsSync?.(foreignKeyValue) ?? new EntityCollection([]);
+      return repo.findByIdsSync?.(foreignKeyValue) ?? new EntityCollection<any>([]);
     }
     if (remote) {
       return repo.findByRemoteIdSync?.(foreignKeyValue) ?? undefined;
