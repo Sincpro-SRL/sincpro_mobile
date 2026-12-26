@@ -556,3 +556,45 @@ test("discard after a refused save reconciles the refresh it interrupted", async
   assert.equal(editor.snapshot().stale, false);
   w.dispose();
 });
+
+test("a change blocks the old offer immediately and throughout the background read", async () => {
+  const { view } = catalog("people.Member"),
+    w = new RecordWorkspace();
+  const reader = await w.open(view, 0),
+    late = Promise.withResolvers<Row>();
+  const offer = recordAction(view, {
+    id: "approve",
+    label: "Approve",
+    run: () => true,
+  }).offer(reader.snapshot().record!)!;
+  view.records.read = () => late.promise;
+  w.announce("edit", [view.target(0)]);
+  assert.equal(w.available(offer), false);
+  await tick();
+  assert.equal(await w.run(offer), false);
+  late.resolve({ id: 0, name: "fresh", version: 2 });
+  await tick();
+  assert.equal(w.available(offer), false);
+  assert.equal(reader.snapshot().record?.version, 2);
+  w.dispose();
+});
+test("a notification during discard and reload must survive the older read", async () => {
+  const { view } = catalog("people.Member"),
+    w = new RecordWorkspace();
+  const reader = await w.open(view, 0),
+    late = Promise.withResolvers<Row>();
+  let reads = 0;
+  view.records.read = async () =>
+    ++reads === 1 ? late.promise : { id: 0, name: "latest", version: 3 };
+  reader.change({ name: "mine" });
+  await reader.reload();
+  const reloading = reader.resolve("discard");
+  await reader.invalidate();
+  late.resolve({ id: 0, name: "superseded", version: 2 });
+  await reloading;
+  await tick();
+  assert.equal(reader.snapshot().record?.version, 3);
+  assert.equal(reader.snapshot().stale, false);
+  assert.equal(reads, 2);
+  w.dispose();
+});

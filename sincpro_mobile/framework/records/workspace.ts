@@ -12,7 +12,13 @@ import { RecordSession } from "./session";
 import { SnapshotStore } from "./store";
 
 interface Editor {
-  snapshot(): { dirty: boolean; stale?: boolean; status: string; record?: object };
+  snapshot(): {
+    dirty: boolean;
+    refreshing?: boolean;
+    stale?: boolean;
+    status: string;
+    record?: object;
+  };
   save(): Promise<boolean>;
   discard(): void;
   leave(): Promise<boolean>;
@@ -271,9 +277,11 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
   }
   available(offer: RecordOffer, state: Readonly<WorkspaceState> = this.state) {
     const id = targetId(offer.target),
-      editor = this.editors.get(id)?.session.snapshot();
+      held = this.editors.get(id),
+      editor = held?.session.snapshot();
     return (
       !this.closed &&
+      (!held || !this.invalid.has(held)) &&
       !state.leaving &&
       !state.pending &&
       !state.saving &&
@@ -283,6 +291,7 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
       (!editor ||
         (!editor.dirty &&
           !editor.stale &&
+          !editor.refreshing &&
           editor.status === "ready" &&
           editor.record === offer.subject)) &&
       offer.current()

@@ -557,3 +557,43 @@ test("a failing receipt observer cannot interrupt retry or skip other observers"
     second();
   }
 });
+
+test("a broken mounted receipt cannot prevent network detection or another receipt from updating", async () => {
+  const { storedRecordDelivery } =
+    await import("@sincpro/mobile/entrypoints/ui/record_delivery");
+  const event = newEvent(NetworkEvent, { value: "no-internet" }),
+    envelope = envelopeOf(event);
+  const first = storedRecordDelivery(NetworkEvent.eventName),
+    second = storedRecordDelivery(NetworkEvent.eventName);
+  await first.track(envelope.id);
+  await second.track(envelope.id);
+  const off = first.subscribe(() => {
+    throw new Error("observer failed");
+  });
+  try {
+    failures.push(new DomainNetworkError("fetch failed"));
+    await eventStore.add(storedMessageOf("event", event, envelope));
+    await eventDelivery.drain();
+    assert.equal(eventDelivery.isOnline(), false);
+    assert.equal(second.snapshot().status, "pending");
+  } finally {
+    off();
+    first.dispose();
+    second.dispose();
+    eventDelivery.setOnline(true);
+    await eventDelivery.drain();
+  }
+});
+
+test("a connectivity signal without an envelope does not settle an unrelated receipt", async () => {
+  const { storedRecordDelivery } =
+    await import("@sincpro/mobile/entrypoints/ui/record_delivery");
+  const receipt = storedRecordDelivery(InternetIsDownEvent.eventName);
+  await receipt.track("not-yet-stored");
+  try {
+    UIEventBus.emit(InternetIsDownEvent.eventName);
+    assert.equal(receipt.snapshot().status, "unknown");
+  } finally {
+    receipt.dispose();
+  }
+});

@@ -15,6 +15,7 @@ export interface RecordState<T, K, D> {
   draft?: Readonly<D>;
   dirty: boolean;
   stale?: boolean;
+  refreshing?: boolean;
   issues: readonly RecordIssue[];
   failure?: Failure;
   error?: unknown;
@@ -58,6 +59,7 @@ export class RecordSession<
 > extends SnapshotStore<RecordState<T, K, D>> {
   readonly trail: readonly K[];
   private reading?: AbortController;
+  private revision = 0;
   private baseline?: Readonly<D>;
   private refused: readonly RecordIssue[] = [];
   constructor(
@@ -134,6 +136,7 @@ export class RecordSession<
       this.refused = [];
       this.update({
         status: "closed",
+        refreshing: false,
         pending: undefined,
         dirty: false,
         record: undefined,
@@ -151,12 +154,19 @@ export class RecordSession<
     if (key === undefined) return false;
     const request = new AbortController();
     this.reading = request;
+    const revision = this.revision;
     const preserve = this.state.dirty;
     if (preserve)
-      this.update({ status: "loading", pending: undefined, refreshError: undefined });
+      this.update({
+        status: "loading",
+        refreshing: false,
+        pending: undefined,
+        refreshError: undefined,
+      });
     else
       this.update({
         status: "loading",
+        refreshing: false,
         key,
         position: this.trail.indexOf(key) + 1,
         dirty: false,
@@ -170,7 +180,9 @@ export class RecordSession<
     try {
       const record = await this.records.read(key, request.signal);
       if (request.signal.aborted) return false;
-      this.accept(key, record);
+      const changed = revision !== this.revision;
+      this.accept(key, record, changed);
+      if (changed) void this.invalidate();
       return true;
     } catch (error) {
       if (request.signal.aborted) return false;
@@ -185,7 +197,8 @@ export class RecordSession<
   async invalidate() {
     const { key, status, dirty, pending } = this.state;
     if (status === "closed" || key === undefined) return;
-    if (dirty || pending || status === "saving") {
+    this.revision++;
+    if (dirty || pending || status === "saving" || status === "loading") {
       this.update({ stale: true });
       return;
     }
@@ -197,13 +210,16 @@ export class RecordSession<
     const request = new AbortController();
     this.reading = request;
     const original = this.state.record;
+    this.update({ refreshing: true });
     try {
       const row = await this.records.read(key, request.signal);
       if (request.signal.aborted || this.state.record !== original) return;
-      if (this.state.dirty || this.state.status !== "ready") this.update({ stale: true });
+      if (this.state.dirty || this.state.status !== "ready")
+        this.update({ stale: true, refreshing: false });
       else this.accept(key, row);
     } catch (error) {
-      if (!request.signal.aborted) this.update({ refreshError: error, stale: true });
+      if (!request.signal.aborted)
+        this.update({ refreshError: error, stale: true, refreshing: false });
     } finally {
       if (this.reading === request) this.reading = undefined;
     }
@@ -221,6 +237,7 @@ export class RecordSession<
       record,
       draft: this.baseline,
       stale,
+      refreshing: false,
       status: "ready",
       dirty: false,
       issues: [],
@@ -275,7 +292,12 @@ export class RecordSession<
     }
     const interruptedRefresh = !!this.reading && !this.reading.signal.aborted;
     this.reading?.abort();
-    this.update({ status: "saving", failure: undefined, error: undefined });
+    this.update({
+      status: "saving",
+      refreshing: false,
+      failure: undefined,
+      error: undefined,
+    });
     let saved: T;
     try {
       saved = await this.records.write(record, draft);

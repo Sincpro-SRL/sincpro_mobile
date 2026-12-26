@@ -16,10 +16,10 @@ export function storedRecordDelivery(name: string) {
       return row?.name === name ? statusOf(row) : "unknown";
     },
     follow(id, receive) {
-      const settled = UIEventBus.on<StoredMessage>(
+      const settled = UIEventBus.on<StoredMessage | undefined>(
         name,
         (message) => {
-          if (message.envelope.id === id) receive(statusOf(message));
+          if (message?.envelope?.id === id) receive(statusOf(message));
         },
         { debounce: false },
       );
