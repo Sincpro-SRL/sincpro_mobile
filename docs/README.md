@@ -6,6 +6,9 @@ component + sequence diagrams and the rationale behind each decision.
 
 ## Desarrollo de módulos
 
+- [Ejemplo ejecutable de clientes](../examples/customers/README.md)
+- [Guía para agentes y revisores](agents.md)
+- [Recetas de extensión](extensions.md)
 - [Listados, fichas, validación y lotes](records.md)
 - [TDD, dependencias aisladas, repositorios y cola](testing.md)
 

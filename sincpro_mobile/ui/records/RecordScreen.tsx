@@ -9,19 +9,19 @@ import { type ReactNode, useRef, useState } from "react";
 import { Keyboard, View } from "react-native";
 
 import { useRecord } from "./hooks";
-import { type RecordSection, sectionsWithIssues } from "./sections";
+import { type RecordFieldPath, type RecordSection, sectionsWithIssues } from "./sections";
 
 export interface RecordFields<T, D> {
   record: T;
   draft: Readonly<D>;
   disabled: boolean;
   change: (patch: Partial<D>) => void;
-  error: (field: string) => string | undefined;
+  error: (field: RecordFieldPath<D>) => string | undefined;
 }
 export interface RecordScreenProps<T extends object, K extends RecordKey, D extends object> {
   session: RecordSession<T, K, D>;
   title: string;
-  sections: readonly (RecordSection & {
+  sections: readonly (RecordSection<NoInfer<D>> & {
     render: (fields: RecordFields<T, D>) => ReactNode;
   })[];
   onFocusError?: (field: string) => void;

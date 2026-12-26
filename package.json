@@ -9,7 +9,12 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "docs/records.md",
+    "docs/testing.md",
+    "docs/extensions.md",
+    "docs/agents.md",
+    "examples/customers"
   ],
   "sideEffects": [
     "./dist/services/index.js",

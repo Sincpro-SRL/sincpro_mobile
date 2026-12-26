@@ -8,14 +8,17 @@ Enterprise mobile development has always been hard. Applications need to work wi
 
 **Sincpro maintains this.** The source is open and anyone can read it. What Sincpro provides is the commitment behind it: stable contracts, long-term API support, updates as platforms evolve, and people accountable for the behaviors your business depends on. This is not a project that gets abandoned. It is infrastructure for the new era of enterprise mobile development, and Sincpro intends to maintain it for the teams and clients that build on top of it.
 
-> **AI agent?** Read [`AGENTS.md`](AGENTS.md) first — ecosystem orientation, patterns, and traps. Known runtime issues live in [`docs/GOTCHAS.md`](docs/GOTCHAS.md).
+> **AI agent?** Start with the [consumer guide](docs/agents.md). When working on the framework, read [`AGENTS.md`](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/AGENTS.md) first — ecosystem orientation, patterns, and traps. Known runtime issues live in [`docs/GOTCHAS.md`](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/docs/GOTCHAS.md).
 >
-> **Deep engineering docs** (component + sequence diagrams, design rationale) live in [`docs/`](docs/README.md): [core architecture](docs/architecture-core.md), [telemetry](docs/architecture-telemetry.md), and the [consumer app structure](docs/architecture-consumer.md). This README is the summary.
+> **Deep engineering docs** (component + sequence diagrams, design rationale) live in [`docs/`](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/docs/README.md): [core architecture](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/docs/architecture-core.md), [telemetry](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/docs/architecture-telemetry.md), and the [consumer app structure](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/docs/architecture-consumer.md). This README is the summary.
 
 ---
 
 ## Desarrollo de módulos
 
+- [Ejemplo ejecutable de clientes](examples/customers/README.md)
+- [Guía para agentes y revisores](docs/agents.md)
+- [Recetas de extensión](docs/extensions.md)
 - [Listados, fichas, validación y lotes](docs/records.md)
 - [TDD, dependencias aisladas, repositorios y cola](docs/testing.md)
 
@@ -427,7 +430,7 @@ count that is `none`, capped at 10 000 (the default) or `exact`. A repository of
 (`sqliteDocuments(Ticket, "tickets", { repository: Tickets })`) names the domain's questions;
 what a criteria cannot say is written in SQL with the `sql` tag — every value bound — and still
 read as a page (`searchSql`, `queryPage`). The guide, with what to use for each read, is
-[docs/reads.md](docs/reads.md).
+[docs/reads.md](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/docs/reads.md).
 
 ### ✅ Remote Entity Sync
 
@@ -1321,21 +1324,17 @@ Full map in `package.json` under `exports`.
 
 ## 🔧 Development
 
-All tasks run through `make`:
+Use the following targets in the framework checkout.
 
-| Command              | What it does                                           |
-| -------------------- | ------------------------------------------------------ |
-| `make build`         | `tsc` + `tsc-alias` → `dist/` (JS + type declarations) |
-| `make format`        | Auto-fix: ESLint + Prettier + type-check               |
-| `make verify-format` | CI gate — runs `format`, fails if any file changed     |
-| `make publish`       | Bump version + `npm publish`                           |
+| Command                  | What it does                                                                    |
+| ------------------------ | ------------------------------------------------------------------------------- |
+| `make test`              | Run the core suite and the customer module against the source                   |
+| `make build`             | Compile JS and declarations, run the public example and verify the npm contents |
+| `make test-example`      | Repeat the consumer tests against an existing build                             |
+| `make format`            | Apply ESLint and Prettier fixes and type-check the project                      |
+| `make verify-format`     | Verify formatting, types, doctor and Storybook                                  |
+| `make storybook-android` | Open Storybook with a compatible Expo Go client                                 |
 
-**Local monorepo propagation** (no symlinks setup):
+The release process sets the version. Before updating another repository, check the published version with `npm view @sincpro/mobile version` and consume the package from npm.
 
-```bash
-# After make build — copy dist to each consumer
-cp -r dist/* ../sincpro_mobile_tickets/node_modules/@sincpro/mobile/dist/
-cp -r dist/* ../sincpro_mobile_distribution/node_modules/@sincpro/mobile/dist/
-```
-
-Detailed workflow, naming conventions, architectural decisions, and AI guardrails: [`AGENTS.md`](AGENTS.md).
+Detailed workflow, naming conventions, architectural decisions, and AI guardrails: [`AGENTS.md`](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/AGENTS.md).

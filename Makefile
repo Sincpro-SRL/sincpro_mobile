@@ -34,12 +34,17 @@ build:
 	@node scripts/build-react.mjs
 	@npx tsc-alias -p tsconfig.build.json --resolve-full-paths
 	@printf '%s\n' '{"type":"module"}' > dist/package.json
+	@$(MAKE) test-example
 	@node --test tests/package/*.test.mjs
 	@echo "✓ Build listo en ./dist (JS + .d.ts, capa React con React Compiler, alias @ resuelto a relativo)"
 
+test-example:
+	@npx tsc -p tests/package/tsconfig.json
+	@cd examples/customers && node --import tsx --test customers.test.ts
+
 test:
 	@echo "🧪 Running tests..."
-	@node --require ./tests/cjs-stubs.cjs --import tsx --import ./tests/loader.mjs --test "tests/**/*.test.ts"
+	@node --require ./tests/cjs-stubs.cjs --import tsx --import ./tests/loader.mjs --test "tests/**/*.test.ts" "examples/**/*.test.ts"
 
 verify-format: format doctor storybook-check
 	@if ! git diff --quiet; then \
@@ -94,4 +99,4 @@ storybook-bundle:
 storybook-check:
 	npx tsc -p tsconfig.stories.json --noEmit
 
-.PHONY: prepare-environment init format typecheck doctor build test verify-format update-version publish deploy clean storybook storybook-check storybook-bundle storybook-android
+.PHONY: prepare-environment init format typecheck doctor build test test-example verify-format update-version publish deploy clean storybook storybook-check storybook-bundle storybook-android
