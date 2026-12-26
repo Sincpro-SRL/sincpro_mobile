@@ -1,13 +1,25 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { isBuiltin } from "node:module";
+import { createRequire, isBuiltin } from "node:module";
 import test from "node:test";
 
+import metro from "expo/metro-config";
 import semver from "semver";
 import ts from "typescript";
 
 const manifest = (path) => JSON.parse(readFileSync(path + "/package.json", "utf8"));
 const { name, dependencies, peerDependencies, devDependencies } = manifest(".");
+
+test("Storybook can transform its entry with the project's Expo preset", async () => {
+  // Metro can resolve a different copy of Babel from the one used to compile dist.
+  const { babelTransformerPath } = metro.getDefaultConfig(process.cwd()).transformer;
+  const { transformFileAsync } = createRequire(babelTransformerPath)("@babel/core");
+  const result = await transformFileAsync("App.tsx", {
+    caller: { name: "metro", platform: "android" },
+  });
+  assert.ok(result?.code);
+  assert.ok(devDependencies["babel-preset-expo"]);
+});
 
 test("each runtime import has a direct dependency or peer", () => {
   const missing = new Set();
