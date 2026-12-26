@@ -10,6 +10,7 @@
   "files": [
     "dist",
     "README.md",
+    "docs/README.md",
     "docs/records.md",
     "docs/testing.md",
     "docs/extensions.md",

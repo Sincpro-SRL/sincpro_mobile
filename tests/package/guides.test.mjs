@@ -13,6 +13,7 @@ test("a consumer receives the guides, runnable example and every local link from
   const files = new Set(manifest.files.map((file) => file.path));
   const guides = [
     "README.md",
+    "docs/README.md",
     "docs/records.md",
     "docs/testing.md",
     "docs/agents.md",

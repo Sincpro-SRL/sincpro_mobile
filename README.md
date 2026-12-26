@@ -10,7 +10,7 @@ Enterprise mobile development has always been hard. Applications need to work wi
 
 > **AI agent?** Start with the [consumer guide](docs/agents.md). When working on the framework, read [`AGENTS.md`](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/AGENTS.md) first — ecosystem orientation, patterns, and traps. Known runtime issues live in [`docs/GOTCHAS.md`](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/docs/GOTCHAS.md).
 >
-> **Deep engineering docs** (component + sequence diagrams, design rationale) live in [`docs/`](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/docs/README.md): [core architecture](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/docs/architecture-core.md), [telemetry](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/docs/architecture-telemetry.md), and the [consumer app structure](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/docs/architecture-consumer.md). This README is the summary.
+> **Deep engineering docs** (component + sequence diagrams, design rationale) live in [`docs/`](docs/README.md): [core architecture](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/docs/architecture-core.md), [telemetry](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/docs/architecture-telemetry.md), and the [consumer app structure](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/docs/architecture-consumer.md). This README is the summary.
 
 ---
 
