@@ -42,7 +42,8 @@ test-example:
 	@npx tsc -p tests/package/tsconfig.json
 	@cd examples/customers && node --import tsx --test customers.test.ts
 
-test:
+# The shared CI workflow calls only "make test" after formatting. Package tests need dist.
+test: $(if $(filter 1 true,$(CI)),build)
 	@echo "🧪 Running tests..."
 	@node --require ./tests/cjs-stubs.cjs --import tsx --import ./tests/loader.mjs --test "tests/**/*.test.ts" "examples/**/*.test.ts"
 
