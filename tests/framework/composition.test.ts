@@ -530,3 +530,29 @@ test("an action can use a different bounded context from the editor", async () =
   assert.equal(read.calls.writes, 0);
   screen.dispose();
 });
+
+test("discard after a refused save reconciles the refresh it interrupted", async () => {
+  const { view } = catalog("people.Member"),
+    w = new RecordWorkspace();
+  const editor = await w.open(view, 0);
+  const late = Promise.withResolvers<Row>();
+  let reads = 0;
+  view.records.read = async () =>
+    ++reads === 1 ? late.promise : { id: 0, name: "current", version: 3 };
+  view.records.write = async () => {
+    throw new StaleAggregate("outdated");
+  };
+  const pending = editor.invalidate();
+  editor.change({ name: "draft" });
+  assert.equal(await editor.save(), false);
+  late.resolve({ id: 0, name: "outdated", version: 2 });
+  await pending;
+  assert.equal(editor.snapshot().stale, true);
+  assert.equal(editor.snapshot().draft?.name, "draft");
+  editor.discard();
+  await tick();
+  assert.equal(editor.snapshot().record?.version, 3);
+  assert.equal(reads, 2);
+  assert.equal(editor.snapshot().stale, false);
+  w.dispose();
+});

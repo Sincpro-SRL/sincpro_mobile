@@ -529,3 +529,31 @@ test("a retry while offline resets only its own mounted receipt until delivery",
   assert.equal(rejected.snapshot().status, "delivered");
   rejected.dispose();
 });
+
+test("a failing receipt observer cannot interrupt retry or skip other observers", async () => {
+  const ids: string[] = [];
+  for (const value of ["one", "two"]) {
+    const event = newEvent(NetworkEvent, { value }),
+      envelope = envelopeOf(event);
+    ids.push(envelope.id);
+    failures.push(new DomainValidationError("invalid"));
+    await eventStore.add(storedMessageOf("event", event, envelope));
+  }
+  await eventDelivery.drain();
+  const seen: string[] = [];
+  const first = eventStore.onRetry(() => {
+    throw new Error("broken observer");
+  });
+  const second = eventStore.onRetry((id) => seen.push(id));
+  try {
+    assert.equal(await eventStore.retry(ids), 2);
+    assert.deepEqual(new Set(seen), new Set(ids));
+    assert.equal(await eventStore.retry(ids), 0);
+    assert.equal(seen.length, 2);
+    await eventDelivery.drain();
+    assert.equal((await inState("delivered")).length, 2);
+  } finally {
+    first();
+    second();
+  }
+});

@@ -177,6 +177,8 @@ export class RecordSession<
       if (preserve) this.update({ status: "ready", refreshError: error });
       else this.update({ status: "failed", error, failure: failureOf(error) });
       return false;
+    } finally {
+      if (this.reading === request) this.reading = undefined;
     }
   }
   /** Refresh a clean reader without dropping its last successful result. */
@@ -202,6 +204,8 @@ export class RecordSession<
       else this.accept(key, row);
     } catch (error) {
       if (!request.signal.aborted) this.update({ refreshError: error, stale: true });
+    } finally {
+      if (this.reading === request) this.reading = undefined;
     }
   }
 
@@ -269,6 +273,7 @@ export class RecordSession<
       this.cancel();
       return false;
     }
+    const interruptedRefresh = !!this.reading && !this.reading.signal.aborted;
     this.reading?.abort();
     this.update({ status: "saving", failure: undefined, error: undefined });
     let saved: T;
@@ -281,6 +286,7 @@ export class RecordSession<
         status: "ready",
         pending: undefined,
         issues: this.refused,
+        stale: interruptedRefresh || this.state.stale,
         error,
         failure: failureOf(error),
       });
