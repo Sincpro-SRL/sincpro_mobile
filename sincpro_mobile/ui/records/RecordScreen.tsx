@@ -8,6 +8,7 @@ import { FormViewV2 } from "@sincpro/mobile-ui/views/FormViewV2";
 import { type ReactNode, useRef, useState } from "react";
 import { Keyboard, View } from "react-native";
 
+import { recordParts } from "./composition";
 import { useRecord } from "./hooks";
 import { type RecordFieldPath, type RecordSection, sectionsWithIssues } from "./sections";
 
@@ -28,7 +29,7 @@ export interface RecordScreenProps<T extends object, K extends RecordKey, D exte
   actions?: ReactNode;
   onSaved?: (record: T) => void;
 }
-export function RecordScreen<T extends object, K extends RecordKey, D extends object>({
+function SingleRecordScreen<T extends object, K extends RecordKey, D extends object>({
   session,
   title,
   sections,
@@ -192,3 +193,4 @@ export function RecordScreen<T extends object, K extends RecordKey, D extends ob
     </FormViewV2.Root>
   );
 }
+export const RecordScreen = Object.assign(SingleRecordScreen, recordParts);

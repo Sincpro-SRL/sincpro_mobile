@@ -9,6 +9,7 @@ component + sequence diagrams and the rationale behind each decision.
 - [Ejemplo ejecutable de clientes](../examples/customers/README.md)
 - [Guía para agentes y revisores](agents.md)
 - [Recetas de extensión](extensions.md)
+- [Fichas con varias entidades, backend local y entrega offline](composition.md)
 - [Listados, fichas, validación y lotes](records.md)
 - [TDD, dependencias aisladas, repositorios y cola](testing.md)
 

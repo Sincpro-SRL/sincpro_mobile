@@ -463,3 +463,48 @@ test("the network cron is an entrypoint: each tick executes the core's use case"
     commonBoundedContext.addDependency("network", network, { replaces: fake });
   }
 });
+
+test("a record follows its own SQLite message across remount and reconnection", async () => {
+  const { storedRecordDelivery } =
+    await import("@sincpro/mobile/entrypoints/ui/record_delivery");
+  eventDelivery.setOnline(false);
+  const event = newEvent(NetworkEvent, { value: "receipt" }),
+    envelope = envelopeOf(event);
+  await eventStore.add(storedMessageOf("event", event, envelope));
+  const first = storedRecordDelivery(NetworkEvent.eventName);
+  await first.track(envelope.id);
+  assert.equal(first.snapshot().status, "pending");
+  first.dispose();
+  const restored = storedRecordDelivery(NetworkEvent.eventName);
+  await restored.track(envelope.id);
+  assert.equal(restored.snapshot().status, "pending");
+  eventDelivery.setOnline(true);
+  await eventDelivery.drain();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(restored.snapshot().status, "delivered");
+  assert.equal(restored.snapshot().id, envelope.id);
+  assert.deepEqual(heard, ["test.network.v1.needed:receipt"]);
+  restored.dispose();
+});
+
+test("a rejected receipt is distinguishable from a conflict or a missing message", async () => {
+  const { storedRecordDelivery } =
+    await import("@sincpro/mobile/entrypoints/ui/record_delivery");
+  const { StaleAggregate } = await import("@sincpro/mobile/exceptions");
+  const receipt = storedRecordDelivery(NetworkEvent.eventName);
+  for (const [failure, expected] of [
+    [new DomainValidationError("invalid"), "rejected"],
+    [new StaleAggregate("old"), "conflict"],
+  ] as const) {
+    failures.push(failure);
+    const event = newEvent(NetworkEvent, { value: expected }),
+      envelope = envelopeOf(event);
+    await eventStore.add(storedMessageOf("event", event, envelope));
+    await eventDelivery.drain();
+    await receipt.track(envelope.id);
+    assert.equal(receipt.snapshot().status, expected);
+  }
+  await receipt.track("absent");
+  assert.equal(receipt.snapshot().status, "unknown");
+  receipt.dispose();
+});

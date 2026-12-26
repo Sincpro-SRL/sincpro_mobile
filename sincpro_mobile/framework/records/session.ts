@@ -14,6 +14,7 @@ export interface RecordState<T, K, D> {
   record?: T;
   draft?: Readonly<D>;
   dirty: boolean;
+  stale?: boolean;
   issues: readonly RecordIssue[];
   failure?: Failure;
   error?: unknown;
@@ -63,8 +64,16 @@ export class RecordSession<
     readonly records: Records<T, K, D>,
     trail: readonly K[],
     private readonly onLeave?: () => void,
+    private readonly committed?: (record: T) => void,
   ) {
-    super({ status: "idle", position: 0, total: trail.length, dirty: false, issues: [] });
+    super({
+      status: "idle",
+      position: 0,
+      total: trail.length,
+      stale: false,
+      dirty: false,
+      issues: [],
+    });
     this.trail = recordTrail(trail, (key) => key);
   }
   get hasBackAction() {
@@ -170,6 +179,32 @@ export class RecordSession<
       return false;
     }
   }
+  /** Refresh a clean reader without dropping its last successful result. */
+  async invalidate() {
+    const { key, status, dirty, pending } = this.state;
+    if (status === "closed" || key === undefined) return;
+    if (dirty || pending || status === "saving") {
+      this.update({ stale: true });
+      return;
+    }
+    if (status !== "ready") {
+      await this.reload();
+      return;
+    }
+    this.reading?.abort();
+    const request = new AbortController();
+    this.reading = request;
+    const original = this.state.record;
+    try {
+      const row = await this.records.read(key, request.signal);
+      if (request.signal.aborted || this.state.record !== original) return;
+      if (this.state.dirty || this.state.status !== "ready") this.update({ stale: true });
+      else this.accept(key, row);
+    } catch (error) {
+      if (!request.signal.aborted) this.update({ refreshError: error, stale: true });
+    }
+  }
+
   private accept(key: K, record: T) {
     if (this.records.key(record) !== key)
       throw new Error("The answer belongs to another record");
@@ -181,6 +216,7 @@ export class RecordSession<
       refreshError: undefined,
       record,
       draft: this.baseline,
+      stale: false,
       status: "ready",
       dirty: false,
       issues: [],
@@ -220,6 +256,7 @@ export class RecordSession<
       failure: undefined,
       pending: undefined,
     });
+    if (this.state.stale) void this.invalidate();
   }
   async save(onSaved?: (record: T) => void) {
     if (this.state.pending) return false;
@@ -248,6 +285,7 @@ export class RecordSession<
       });
       return false;
     }
+    this.committed?.(saved);
     onSaved?.(saved);
     return true;
   }

@@ -21,4 +21,4 @@ Usa esta guía para trabajar sobre un módulo consumidor. Lee primero las instru
 
 > Agrega el campo de contacto al módulo de clientes. Mantén la autorización actual, valida en el caso de uso y muestra el error en la sección de contacto. Escribe primero una prueba de rechazo y otra que confirme el guardado. Reutiliza la sesión y el origen de datos existentes. Documenta si cambia el esquema y demuestra qué ocurre ante una edición concurrente.
 
-Consulta [registros](records.md), [extensiones](extensions.md) y [pruebas](testing.md). Si solo tienes el paquete instalado, estas guías están en `node_modules/@sincpro/mobile/docs/` y el módulo completo en `node_modules/@sincpro/mobile/examples/customers/`.
+Consulta [registros](records.md), [composición y backend local](composition.md), [extensiones](extensions.md) y [pruebas](testing.md). Si solo tienes el paquete instalado, estas guías están en `node_modules/@sincpro/mobile/docs/` y el módulo completo en `node_modules/@sincpro/mobile/examples/customers/`.

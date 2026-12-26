@@ -19,6 +19,7 @@ Enterprise mobile development has always been hard. Applications need to work wi
 - [Ejemplo ejecutable de clientes](examples/customers/README.md)
 - [Guía para agentes y revisores](docs/agents.md)
 - [Recetas de extensión](docs/extensions.md)
+- [Fichas con varias entidades, backend local y entrega offline](docs/composition.md)
 - [Listados, fichas, validación y lotes](docs/records.md)
 - [TDD, dependencias aisladas, repositorios y cola](docs/testing.md)
 

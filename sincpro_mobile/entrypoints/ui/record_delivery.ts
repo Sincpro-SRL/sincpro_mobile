@@ -1,0 +1,28 @@
+import type { StoredMessage } from "@sincpro/client-framework";
+import { eventStore } from "@sincpro/mobile/adapters/repositories/sqlite_event_store";
+import { UIEventBus } from "@sincpro/mobile/infrastructure/ui/UIEventBus";
+import { type DeliveryStatus, RecordDelivery } from "@sincpro/mobile/records";
+
+function statusOf(row: Pick<StoredMessage, "state" | "failures">): DeliveryStatus {
+  if (row.state !== "set_aside") return row.state;
+  return row.failures.some((f) => f.kind === "conflict") ? "conflict" : "rejected";
+}
+
+/** Create after bootstrap. A pruned message cannot prove acceptance. */
+export function storedRecordDelivery(name: string) {
+  return new RecordDelivery({
+    async read(id) {
+      const [row] = await eventStore.byIds([id]);
+      return row?.name === name ? statusOf(row) : "unknown";
+    },
+    follow(id, receive) {
+      return UIEventBus.on<StoredMessage>(
+        name,
+        (message) => {
+          if (message.envelope.id === id) receive(statusOf(message));
+        },
+        { debounce: false },
+      );
+    },
+  });
+}
