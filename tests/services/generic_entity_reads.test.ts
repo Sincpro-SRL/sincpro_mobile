@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 
-import { configureProcess, failureOf } from "@sincpro/client-framework";
+import {
+  BoundedContext,
+  Command,
+  configureProcess,
+  failureOf,
+  Feature,
+} from "@sincpro/client-framework";
 import {
   memoryLogger,
   type MemoryTracer,
@@ -129,5 +135,58 @@ test("the reads take the criteria builder: typed fields, AND/OR written as they 
   assert.deepEqual(
     page.rows.map((customer) => customer.name),
     ["Ana", "Dora"],
+  );
+});
+
+test("localRecords shares its scope across SQLite pages, lookup, and direct reads, writing through the project's bus", async () => {
+  const { localRecords } = await import("@sincpro/mobile/entrypoints/ui/local_records");
+  const { RecordSession } = await import("@sincpro/mobile/records");
+  const [ana, other] = await saved(["Ana", "Ana externa"]);
+  class Rename extends Command<Customer> {
+    constructor(
+      readonly original: Customer,
+      readonly next: string,
+    ) {
+      super();
+    }
+  }
+  const writeBus = new BoundedContext("customers");
+  writeBus.feature(Rename)(
+    class RenameCustomer extends Feature<Rename, Customer> {
+      async execute(command: Rename) {
+        const current = await customers.get(command.original.uuid);
+        assert.ok(current);
+        assert.equal(current.version, command.original.version);
+        current.name = command.next;
+        await customers.save([current]);
+        return current;
+      }
+    },
+  );
+  const records = localRecords(Customer, {
+    bus: writeBus,
+    key: (row) => row.uuid,
+    scope: criteria<Customer>().selection(["vat", "=", "V-0"]),
+    draft: (row) => ({ name: row.name ?? "" }),
+    save: (row, draft) => new Rename(row, draft.name),
+  });
+  const page = await records.list().page();
+  assert.deepEqual(
+    page.rows.map((item) => item.uuid),
+    [ana.uuid],
+  );
+  assert.deepEqual(
+    (await records.find("ana")).map((item) => item.uuid),
+    [ana.uuid],
+  );
+  await assert.rejects(records.read(other.uuid), AggregateNotFound);
+  const session = new RecordSession(records, [ana.uuid]);
+  await session.open(ana.uuid);
+  session.change({ name: "Andrea" });
+  assert.equal(await session.save(), true);
+  assert.equal((await customers.get(ana.uuid))?.name, "Andrea");
+  assert.ok(
+    tracer.spans.some((s) => s.name === "customers/RenameCustomer"),
+    tracer.spans.map((s) => s.name).join(", "),
   );
 });

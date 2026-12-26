@@ -32,7 +32,9 @@ build:
 	@rm -rf dist
 	@npx tsc -p tsconfig.build.json
 	@node scripts/build-react.mjs
-	@npx tsc-alias -p tsconfig.build.json
+	@npx tsc-alias -p tsconfig.build.json --resolve-full-paths
+	@printf '%s\n' '{"type":"module"}' > dist/package.json
+	@node --test tests/package/*.test.mjs
 	@echo "✓ Build listo en ./dist (JS + .d.ts, capa React con React Compiler, alias @ resuelto a relativo)"
 
 test:
@@ -83,7 +85,13 @@ storybook:
 	npx patch-package
 	npx expo start -c
 
+storybook-android:
+	@npx expo start --android --go --port $(or $(PORT),8081)
+
+storybook-bundle:
+	@out=$$(mktemp -d) && trap 'rm -rf "$$out"' EXIT && CI=1 npx expo export --platform android --max-workers 2 --output-dir "$$out"
+
 storybook-check:
 	npx tsc -p tsconfig.stories.json --noEmit
 
-.PHONY: prepare-environment init format typecheck doctor build test verify-format update-version publish deploy clean storybook storybook-check
+.PHONY: prepare-environment init format typecheck doctor build test verify-format update-version publish deploy clean storybook storybook-check storybook-bundle storybook-android

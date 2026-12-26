@@ -5,7 +5,9 @@ import { test } from "node:test";
 
 import type { TWebViewMessage } from "@sincpro/mobile/domain/webview";
 import { routePrintMessage } from "@sincpro/mobile/entrypoints/webview/print_cycle";
+import { PRINT_FAILURE_ACTIONS } from "@sincpro/mobile/services/printer/common";
 import { printNoticeKey } from "@sincpro/mobile/services/printer/print_jobs/common";
+import { noticeOptions } from "@sincpro/mobile/ui/activity/notice_options";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const read = (file: string) => readFileSync(path.join(root, file), "utf8");
@@ -71,9 +73,20 @@ test("a print is one notice that changes: preparing, printing, then printed or t
     assert.doesNotMatch(source, /infrastructure\/ui|infrastructure\/logger/);
   }
 
-  const deviceNotices = read("sincpro_mobile/ui/activity/DeviceNotices.tsx");
-  assert.equal(deviceNotices.match(/id: notice\.key,/g)?.length, 2);
-  assert.match(deviceNotices, /render: undefined,/);
+  const toast = noticeOptions(
+    {
+      id: "id",
+      name: "print",
+      channel: "device",
+      ui: true,
+      status: "running",
+      key: "print-1",
+      label: "Preparando",
+    },
+    "es",
+  );
+  assert.equal(toast.id, "print-1");
+  assert.equal(toast.render, undefined);
 });
 
 test("the page's print cycle reaches the user: started, image and failure", async () => {
@@ -119,8 +132,24 @@ test("a failed print offers both the failed list and the printer", () => {
   const notices = read("sincpro_mobile/ui/activity/DeviceNotices.tsx");
   // The host frames the toast; a second Toast.Root drew a toast inside the toast.
   assert.doesNotMatch(notices, /<Toast\.Root>/);
-  assert.match(notices, /actions\.map\(\(action\) =>/);
-  assert.match(notices, /onAction\?\.\(action\.intent\)/);
+  const received: string[] = [];
+  const toast = noticeOptions(
+    {
+      id: "id",
+      key: "print-1",
+      name: "print",
+      channel: "device",
+      ui: true,
+      status: "failed",
+      label: "Error",
+      actions: PRINT_FAILURE_ACTIONS,
+    },
+    "es",
+    (intent) => received.push(intent),
+  );
+  assert.equal(toast.id, "print-1");
+  for (const action of toast.actions ?? []) action.onPress();
+  assert.deepEqual(received, ["failed-prints", "printer"]);
   assert.match(
     read("sincpro_mobile/entrypoints/ui/AppShell.tsx"),
     /<DeviceNotices onAction=\{config\.onNoticeAction\} \/>/,
