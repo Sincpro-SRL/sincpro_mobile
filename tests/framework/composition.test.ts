@@ -598,3 +598,51 @@ test("a notification during discard and reload must survive the older read", asy
   assert.equal(reads, 2);
   w.dispose();
 });
+
+test("a deferred refresh retries a failed clean reload once and keeps a failed dirty reload intact", async () => {
+  for (const dirty of [false, true]) {
+    const { view } = catalog("people.Member"),
+      w = new RecordWorkspace();
+    const reader = await w.open(view, 0),
+      late = Promise.withResolvers<Row>();
+    let reads = 0;
+    view.records.read = async () =>
+      ++reads === 1 ? late.promise : { id: 0, name: "new", version: 2 };
+    if (dirty) {
+      reader.change({ name: "keep" });
+      await reader.reload();
+    }
+    const loading = dirty ? reader.resolve("discard") : reader.reload();
+    await reader.invalidate();
+    await reader.invalidate();
+    late.reject(new Error("timeout"));
+    await loading;
+    await tick();
+    assert.equal(reader.snapshot().status, "ready");
+    assert.equal(reader.snapshot().draft?.name, dirty ? "keep" : "new");
+    assert.equal(reader.snapshot().dirty, dirty);
+    assert.equal(reads, dirty ? 1 : 2);
+    w.dispose();
+  }
+});
+test("editing back to baseline replays a deferred invalidation even if a prior read is outstanding", async () => {
+  for (const pending of [true, false]) {
+    const { view } = catalog("people.Member"),
+      w = new RecordWorkspace();
+    const reader = await w.open(view, 0),
+      late = Promise.withResolvers<Row>();
+    let reads = 0;
+    view.records.read = async () =>
+      pending && ++reads === 1 ? late.promise : { id: 0, name: "latest", version: 3 };
+    const old = pending ? reader.invalidate() : undefined;
+    reader.change({ name: "draft" });
+    await reader.invalidate();
+    reader.change({ name: "people.Member" });
+    late.resolve({ id: 0, name: "old", version: 2 });
+    await old;
+    await tick();
+    assert.equal(reader.snapshot().record?.version, 3);
+    assert.equal(reader.snapshot().stale, false);
+    w.dispose();
+  }
+});

@@ -129,7 +129,7 @@ export class RecordSession<
     return this.follow(pending);
   }
 
-  private async follow(intent: RecordIntent<K>) {
+  private async follow(intent: RecordIntent<K>): Promise<boolean> {
     this.reading?.abort();
     if (intent.kind === "leave") {
       this.baseline = undefined;
@@ -186,6 +186,14 @@ export class RecordSession<
       return true;
     } catch (error) {
       if (request.signal.aborted) return false;
+      if (
+        !preserve &&
+        revision !== this.revision &&
+        !this.state.dirty &&
+        !this.state.pending &&
+        this.state.status === "loading"
+      )
+        return this.reload();
       if (preserve) this.update({ status: "ready", refreshError: error });
       else this.update({ status: "failed", error, failure: failureOf(error) });
       return false;
@@ -197,7 +205,7 @@ export class RecordSession<
   async invalidate() {
     const { key, status, dirty, pending } = this.state;
     if (status === "closed" || key === undefined) return;
-    this.revision++;
+    const revision = ++this.revision;
     if (dirty || pending || status === "saving" || status === "loading") {
       this.update({ stale: true });
       return;
@@ -214,7 +222,7 @@ export class RecordSession<
     try {
       const row = await this.records.read(key, request.signal);
       if (request.signal.aborted || this.state.record !== original) return;
-      if (this.state.dirty || this.state.status !== "ready")
+      if (revision !== this.revision || this.state.dirty || this.state.status !== "ready")
         this.update({ stale: true, refreshing: false });
       else this.accept(key, row);
     } catch (error) {
@@ -257,6 +265,7 @@ export class RecordSession<
     const issues = dirty
       ? uniqueIssues([...(this.records.validate?.(next, record) ?? []), ...this.refused])
       : [];
+    const becameClean = this.state.dirty && !dirty;
     const conflict = dirty && this.state.failure?.kind === "conflict";
     this.update({
       draft: next,
@@ -264,6 +273,7 @@ export class RecordSession<
       issues,
       ...(conflict ? {} : { error: undefined, failure: undefined }),
     });
+    if (becameClean && this.state.stale) void this.invalidate();
   }
   discard() {
     if (this.state.status !== "ready") return;
