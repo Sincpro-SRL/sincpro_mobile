@@ -10,7 +10,7 @@ import {
 import { type Recorded, RecordedEvents } from "@sincpro/mobile/domain/events/recorded";
 import { ECommonRepository } from "@sincpro/mobile/domain/repositories/catalog";
 import { DomainValidationError } from "@sincpro/mobile/exceptions";
-import { mapped, resolveEntity } from "@sincpro/mobile/infrastructure/database";
+import { mapped, resolveEntity } from "@sincpro/mobile/infrastructure/database/mapped";
 import { generateUUID } from "@sincpro/mobile/infrastructure/database/utils";
 
 import { heldEntities, relations } from "./relations";

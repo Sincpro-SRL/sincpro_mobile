@@ -14,6 +14,11 @@ Enterprise mobile development has always been hard. Applications need to work wi
 
 ---
 
+## Desarrollo de módulos
+
+- [Listados, fichas, validación y lotes](docs/records.md)
+- [TDD, dependencias aisladas, repositorios y cola](docs/testing.md)
+
 ## ⚡ Quick Start
 
 Here is the minimum to get a working enterprise app running:

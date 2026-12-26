@@ -1,3 +1,4 @@
+export * from "./records";
 export * from "./screens";
 export * from "@sincpro/mobile/ui/components/atoms";
 export * from "@sincpro/mobile/ui/components/molecules";

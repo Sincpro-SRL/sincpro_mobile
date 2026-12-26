@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { DomainEvent, type StoredMessage } from "@sincpro/client-framework";
 import { criteria, selection } from "@sincpro/criteria";
+import { MemoryDocumentDatabase, MemoryDocumentStore } from "@sincpro/mobile/testing/sqlite";
 
 import { DocumentRepository } from "../../sincpro_mobile/adapters/repositories/document.repository.ts";
 import {
@@ -28,7 +29,6 @@ import {
   DomainValidationError,
   StaleAggregate,
 } from "../../sincpro_mobile/exceptions.ts";
-import { FakeDocumentDatabase, FakeDocumentStore } from "../support/fake_document_store.ts";
 
 class Note extends Entity {
   static make(data?: Partial<Note>): Note {
@@ -88,10 +88,10 @@ class TrackedNote extends withChangeTracking(Entity) {
 class FakeOutbox implements Outbox {
   scheduled = 0;
 
-  constructor(private readonly database: FakeDocumentDatabase) {}
+  constructor(private readonly database: MemoryDocumentDatabase) {}
 
   async save(stored: StoredMessage): Promise<void> {
-    await new FakeDocumentStore(this.database, "events").upsert({
+    await new MemoryDocumentStore(this.database, "events").upsert({
       uuid: stored.envelope.id,
       version: 1,
       data: JSON.stringify(stored),
@@ -105,15 +105,15 @@ class FakeOutbox implements Outbox {
 }
 
 function notes(
-  database: FakeDocumentDatabase,
+  database: MemoryDocumentDatabase,
   options: { mode?: StoreMode; outbox?: Outbox; hooks?: Hooks } = {},
 ) {
-  return new DocumentRepository(Note, new FakeDocumentStore(database, "notes"), options);
+  return new DocumentRepository(Note, new MemoryDocumentStore(database, "notes"), options);
 }
 
 test("save stamps version 1 and a second writer of version 0 is stale", async () => {
   DocumentRepository.reset();
-  const database = new FakeDocumentDatabase();
+  const database = new MemoryDocumentDatabase();
   const repository = notes(database);
   const note = Note.make({ title: "a" });
   assert.equal(note.isNew, true);
@@ -128,7 +128,7 @@ test("save stamps version 1 and a second writer of version 0 is stale", async ()
 
 test("two readers of the same version cannot both save", async () => {
   DocumentRepository.reset();
-  const repository = notes(new FakeDocumentDatabase());
+  const repository = notes(new MemoryDocumentDatabase());
   const note = Note.make({ title: "a" });
   await repository.save(note);
   const first = await repository.get(note.uuid);
@@ -150,7 +150,7 @@ test("upsert writes over a newer version and still runs before_save", async () =
       seen.push("before_create");
     },
   });
-  const repository = notes(new FakeDocumentDatabase(), { hooks });
+  const repository = notes(new MemoryDocumentDatabase(), { hooks });
   const note = Note.make({ title: "remote" });
   note.version = 4;
   await repository.upsert(note);
@@ -164,7 +164,7 @@ test("a check refuses the save and a touched field warns the form", async () => 
   DocumentRepository.reset();
   const repository = new DocumentRepository(
     Project,
-    new FakeDocumentStore(new FakeDocumentDatabase(), "projects"),
+    new MemoryDocumentStore(new MemoryDocumentDatabase(), "projects"),
   );
   const project = Project.make({ state: "confirmed" });
   await assert.rejects(() => repository.save(project), ChecksFailed);
@@ -178,7 +178,7 @@ test("a check refuses the save and a touched field warns the form", async () => 
 test("a hook runs around the write and cannot re-enter the same repository", async () => {
   DocumentRepository.reset();
   const seen: string[] = [];
-  const database = new FakeDocumentDatabase();
+  const database = new MemoryDocumentDatabase();
   let repository!: DocumentRepository<Note>;
   const hooks = new Hooks().on(Note, {
     async before_save(record: Note) {
@@ -199,7 +199,7 @@ test("after_save failure rolls the row and the in-memory version back", async ()
       throw new DomainValidationError("no");
     },
   });
-  const repository = notes(new FakeDocumentDatabase(), { hooks });
+  const repository = notes(new MemoryDocumentDatabase(), { hooks });
   const note = Note.make({ title: "a" });
   await assert.rejects(() => repository.save(note), DomainValidationError);
   assert.equal(note.version, 0);
@@ -208,9 +208,9 @@ test("after_save failure rolls the row and the in-memory version back", async ()
 
 test("save writes an owned line and a removed line is deleted", async () => {
   DocumentRepository.reset();
-  const database = new FakeDocumentDatabase();
-  const lines = new DocumentRepository(Line, new FakeDocumentStore(database, "lines"));
-  const orders = new DocumentRepository(Order, new FakeDocumentStore(database, "orders"));
+  const database = new MemoryDocumentDatabase();
+  const lines = new DocumentRepository(Line, new MemoryDocumentStore(database, "lines"));
+  const orders = new DocumentRepository(Order, new MemoryDocumentStore(database, "orders"));
   const line = Line.make({ amount: 5 });
   const order = Order.make();
   order.lines = [line];
@@ -231,9 +231,9 @@ test("save writes an owned line and a removed line is deleted", async () => {
 
 test("editing a line moves the order version, so the other reader is stale", async () => {
   DocumentRepository.reset();
-  const database = new FakeDocumentDatabase();
-  new DocumentRepository(Line, new FakeDocumentStore(database, "lines"));
-  const orders = new DocumentRepository(Order, new FakeDocumentStore(database, "orders"));
+  const database = new MemoryDocumentDatabase();
+  new DocumentRepository(Line, new MemoryDocumentStore(database, "lines"));
+  const orders = new DocumentRepository(Order, new MemoryDocumentStore(database, "orders"));
   const order = Order.make();
   order.lines = [Line.make({ amount: 1 })];
   await orders.save(order);
@@ -248,7 +248,7 @@ test("editing a line moves the order version, so the other reader is stale", asy
 
 test("a relay save stores the event and schedules one delivery", async () => {
   DocumentRepository.reset();
-  const database = new FakeDocumentDatabase();
+  const database = new MemoryDocumentDatabase();
   const outbox = new FakeOutbox(database);
   const repository = notes(database, { mode: StoreMode.RELAY, outbox });
   const note = Note.make({ title: "go" });
@@ -258,7 +258,7 @@ test("a relay save stores the event and schedules one delivery", async () => {
   assert.equal(outbox.scheduled, 0);
   assert.equal(note.recordedEvents().length, 0);
   assert.equal(note.eventIds.includes(eventId), false);
-  assert.equal((await new FakeDocumentStore(database, "events").list()).length, 1);
+  assert.equal((await new MemoryDocumentStore(database, "events").list()).length, 1);
 
   repository.kick();
   assert.equal(outbox.scheduled, 1);
@@ -266,7 +266,7 @@ test("a relay save stores the event and schedules one delivery", async () => {
 
 test("local save leaves a deliverable event on the aggregate when there is no outbox", async () => {
   DocumentRepository.reset();
-  const repository = notes(new FakeDocumentDatabase(), { mode: StoreMode.LOCAL });
+  const repository = notes(new MemoryDocumentDatabase(), { mode: StoreMode.LOCAL });
   const note = Note.make();
   note.record(Placed, { title: "stay" });
   const eventId = note.eventIds[0];
@@ -277,7 +277,7 @@ test("local save leaves a deliverable event on the aggregate when there is no ou
 
 test("publish is the explicit door", async () => {
   DocumentRepository.reset();
-  const database = new FakeDocumentDatabase();
+  const database = new MemoryDocumentDatabase();
   const outbox = new FakeOutbox(database);
   const repository = notes(database, { outbox });
   const note = Note.make();
@@ -285,14 +285,14 @@ test("publish is the explicit door", async () => {
   const events = note.pullEvents().map((recorded) => recorded.event);
   await repository.publish(events);
   assert.equal(outbox.scheduled, 1);
-  assert.equal((await new FakeDocumentStore(database, "events").list()).length, 1);
+  assert.equal((await new MemoryDocumentStore(database, "events").list()).length, 1);
 });
 
 test("change tracking emits one update after a read, and nothing for a new aggregate", async () => {
   DocumentRepository.reset();
   const repository = new DocumentRepository(
     TrackedNote,
-    new FakeDocumentStore(new FakeDocumentDatabase(), "tracked"),
+    new MemoryDocumentStore(new MemoryDocumentDatabase(), "tracked"),
   );
   const note = TrackedNote.make({ title: "a" });
   await repository.save(note);
@@ -336,8 +336,11 @@ class Basket extends Entity {
 
 test("a broken check on an owned line refuses the save before anything is written", async () => {
   DocumentRepository.reset();
-  const database = new FakeDocumentDatabase();
-  const baskets = new DocumentRepository(Basket, new FakeDocumentStore(database, "baskets"));
+  const database = new MemoryDocumentDatabase();
+  const baskets = new DocumentRepository(
+    Basket,
+    new MemoryDocumentStore(database, "baskets"),
+  );
   const basket = Basket.make();
   basket.lines = [Priced.make({ amount: 0 })];
 
@@ -364,7 +367,7 @@ test("findByIds returns the rows that exist and a read runs its hook", async () 
       seen.push(`search:${notes.length}`);
     },
   });
-  const repository = notes(new FakeDocumentDatabase(), { hooks });
+  const repository = notes(new MemoryDocumentDatabase(), { hooks });
   const first = Note.make({ title: "a" });
   const second = Note.make({ title: "b" });
   await repository.save(first);
@@ -407,9 +410,12 @@ class RemoveOrder extends Entity {
 
 test("a relation that only saves leaves the line when it is dropped and when the order is removed", async () => {
   DocumentRepository.reset();
-  const database = new FakeDocumentDatabase();
-  const lines = new DocumentRepository(Line, new FakeDocumentStore(database, "lines"));
-  const orders = new DocumentRepository(SaveOrder, new FakeDocumentStore(database, "orders"));
+  const database = new MemoryDocumentDatabase();
+  const lines = new DocumentRepository(Line, new MemoryDocumentStore(database, "lines"));
+  const orders = new DocumentRepository(
+    SaveOrder,
+    new MemoryDocumentStore(database, "orders"),
+  );
   const line = Line.make({ amount: 5 });
   const order = SaveOrder.make();
   order.lines = [line];
@@ -426,11 +432,11 @@ test("a relation that only saves leaves the line when it is dropped and when the
 
 test("a relation that only updates writes an existing line and skips a new one", async () => {
   DocumentRepository.reset();
-  const database = new FakeDocumentDatabase();
-  const lines = new DocumentRepository(Line, new FakeDocumentStore(database, "lines"));
+  const database = new MemoryDocumentDatabase();
+  const lines = new DocumentRepository(Line, new MemoryDocumentStore(database, "lines"));
   const orders = new DocumentRepository(
     UpdateOrder,
-    new FakeDocumentStore(database, "orders"),
+    new MemoryDocumentStore(database, "orders"),
   );
   const line = Line.make({ amount: 1 });
   await lines.save(line);
@@ -446,11 +452,11 @@ test("a relation that only updates writes an existing line and skips a new one",
 
 test("a relation that only removes deletes the line with the order and does not rewrite it", async () => {
   DocumentRepository.reset();
-  const database = new FakeDocumentDatabase();
-  const lines = new DocumentRepository(Line, new FakeDocumentStore(database, "lines"));
+  const database = new MemoryDocumentDatabase();
+  const lines = new DocumentRepository(Line, new MemoryDocumentStore(database, "lines"));
   const orders = new DocumentRepository(
     RemoveOrder,
-    new FakeDocumentStore(database, "orders"),
+    new MemoryDocumentStore(database, "orders"),
   );
   const line = Line.make({ amount: 2 });
   await lines.save(line);
@@ -473,7 +479,7 @@ test("one save of two notes rolls both back when the second fails", async () => 
       if (calls === 2) throw new DomainValidationError("no");
     },
   });
-  const repository = notes(new FakeDocumentDatabase(), { hooks });
+  const repository = notes(new MemoryDocumentDatabase(), { hooks });
   const first = Note.make({ title: "a" });
   const second = Note.make({ title: "b" });
   await assert.rejects(() => repository.save([first, second]), DomainValidationError);
@@ -484,7 +490,7 @@ test("one save of two notes rolls both back when the second fails", async () => 
 
 test("two saves of different notes both persist", async () => {
   DocumentRepository.reset();
-  const repository = notes(new FakeDocumentDatabase());
+  const repository = notes(new MemoryDocumentDatabase());
   const first = Note.make({ title: "a" });
   const second = Note.make({ title: "b" });
   await Promise.all([repository.save(first), repository.save(second)]);
@@ -495,7 +501,7 @@ test("two saves of different notes both persist", async () => {
 
 test("a second repository for the same entity is refused", () => {
   DocumentRepository.reset();
-  const database = new FakeDocumentDatabase();
+  const database = new MemoryDocumentDatabase();
   notes(database);
   assert.throws(() => notes(database), DomainAppError);
 });
@@ -509,7 +515,7 @@ test("before_save can satisfy a check", async () => {
   });
   const repository = new DocumentRepository(
     Project,
-    new FakeDocumentStore(new FakeDocumentDatabase(), "projects"),
+    new MemoryDocumentStore(new MemoryDocumentDatabase(), "projects"),
     { hooks },
   );
   const project = Project.make({ state: "confirmed" });
@@ -520,15 +526,15 @@ test("before_save can satisfy a check", async () => {
 
 test("the parent stores the line id and reads the line row", async () => {
   DocumentRepository.reset();
-  const database = new FakeDocumentDatabase();
-  const lines = new DocumentRepository(Line, new FakeDocumentStore(database, "lines"));
-  const orders = new DocumentRepository(Order, new FakeDocumentStore(database, "orders"));
+  const database = new MemoryDocumentDatabase();
+  const lines = new DocumentRepository(Line, new MemoryDocumentStore(database, "lines"));
+  const orders = new DocumentRepository(Order, new MemoryDocumentStore(database, "orders"));
   const line = Line.make({ amount: 5 });
   const order = Order.make();
   order.lines = [line];
   await orders.save(order);
 
-  const row = await new FakeDocumentStore(database, "orders").read(order.uuid);
+  const row = await new MemoryDocumentStore(database, "orders").read(order.uuid);
   const stored = JSON.parse(row!.data) as { lines: unknown };
   assert.deepEqual(stored.lines, [line.uuid]);
 
@@ -541,9 +547,9 @@ test("the parent stores the line id and reads the line row", async () => {
 
 test("upsert cascades to the line", async () => {
   DocumentRepository.reset();
-  const database = new FakeDocumentDatabase();
-  const lines = new DocumentRepository(Line, new FakeDocumentStore(database, "lines"));
-  const orders = new DocumentRepository(Order, new FakeDocumentStore(database, "orders"));
+  const database = new MemoryDocumentDatabase();
+  const lines = new DocumentRepository(Line, new MemoryDocumentStore(database, "lines"));
+  const orders = new DocumentRepository(Order, new MemoryDocumentStore(database, "orders"));
   const line = Line.make({ amount: 1 });
   const order = Order.make();
   order.lines = [line];
@@ -555,14 +561,14 @@ test("upsert cascades to the line", async () => {
 
 test("a failed order save rolls the line back too", async () => {
   DocumentRepository.reset();
-  const database = new FakeDocumentDatabase();
+  const database = new MemoryDocumentDatabase();
   const hooks = new Hooks().on(Order, {
     after_save() {
       throw new DomainValidationError("no");
     },
   });
-  const lines = new DocumentRepository(Line, new FakeDocumentStore(database, "lines"));
-  const orders = new DocumentRepository(Order, new FakeDocumentStore(database, "orders"), {
+  const lines = new DocumentRepository(Line, new MemoryDocumentStore(database, "lines"));
+  const orders = new DocumentRepository(Order, new MemoryDocumentStore(database, "orders"), {
     hooks,
   });
   const line = Line.make({ amount: 5 });
@@ -582,11 +588,11 @@ class TrackedOrder extends withChangeTracking(Order) {
 
 test("a line change is part of the order diff", async () => {
   DocumentRepository.reset();
-  const database = new FakeDocumentDatabase();
-  new DocumentRepository(Line, new FakeDocumentStore(database, "lines"));
+  const database = new MemoryDocumentDatabase();
+  new DocumentRepository(Line, new MemoryDocumentStore(database, "lines"));
   const orders = new DocumentRepository(
     TrackedOrder,
-    new FakeDocumentStore(database, "orders"),
+    new MemoryDocumentStore(database, "orders"),
   );
   const order = TrackedOrder.make();
   order.lines = [Line.make({ amount: 1 })];
@@ -610,10 +616,10 @@ class Product extends RemoteEntity {
 
 test("findByRemoteId reads the remoteId column", async () => {
   DocumentRepository.reset();
-  const database = new FakeDocumentDatabase();
+  const database = new MemoryDocumentDatabase();
   const products = new DocumentRepository(
     Product,
-    new FakeDocumentStore(database, "products", ["remoteId", "remoteState"]),
+    new MemoryDocumentStore(database, "products", ["remoteId", "remoteState"]),
     {
       columns: (product) => ({
         remoteId: product.remoteId ?? null,
@@ -637,16 +643,20 @@ class Customer extends RemoteEntity {
   city = "";
 }
 
-function customersOf(database: FakeDocumentDatabase) {
+function customersOf(database: MemoryDocumentDatabase) {
   return new DocumentRepository(
     Customer,
-    new FakeDocumentStore(database, "customers", ["remoteId", "remoteState", "ackedVersion"]),
+    new MemoryDocumentStore(database, "customers", [
+      "remoteId",
+      "remoteState",
+      "ackedVersion",
+    ]),
   );
 }
 
 test("a local save stays dirty until Odoo accepts that version", async () => {
   DocumentRepository.reset();
-  const customers = customersOf(new FakeDocumentDatabase());
+  const customers = customersOf(new MemoryDocumentDatabase());
   const customer = Customer.make({ city: "Oruro" });
   await customers.save(customer);
 
@@ -672,7 +682,7 @@ test("a local save stays dirty until Odoo accepts that version", async () => {
 
 test("a pull keeps a dirty customer and replaces a clean one", async () => {
   DocumentRepository.reset();
-  const database = new FakeDocumentDatabase();
+  const database = new MemoryDocumentDatabase();
   const customers = customersOf(database);
   const dirty = Customer.make({ city: "La Paz" });
   await customers.save(dirty);
@@ -701,10 +711,10 @@ test("a pull keeps a dirty customer and replaces a clean one", async () => {
 
 test("a synced row written before ackedVersion is not dirty", async () => {
   DocumentRepository.reset();
-  const database = new FakeDocumentDatabase();
+  const database = new MemoryDocumentDatabase();
   const customers = customersOf(database);
   const uuid = "old-customer";
-  database.table("customers").set(uuid, {
+  await database.store("customers").insert({
     uuid,
     version: 4,
     data: JSON.stringify({
@@ -730,7 +740,7 @@ test("a synchronous read skips hooks", async () => {
       seen.push(note.title);
     },
   });
-  const repository = notes(new FakeDocumentDatabase(), { hooks });
+  const repository = notes(new MemoryDocumentDatabase(), { hooks });
   const note = Note.make({ title: "sync" });
   await repository.save(note);
   seen.length = 0;
@@ -740,7 +750,7 @@ test("a synchronous read skips hooks", async () => {
 
 test("fetchAll reads a field stored in the document JSON", async () => {
   DocumentRepository.reset();
-  const repository = notes(new FakeDocumentDatabase());
+  const repository = notes(new MemoryDocumentDatabase());
   await repository.save(Note.make({ title: "Acme 3101" }));
   await repository.save(Note.make({ title: "Other" }));
 
@@ -756,9 +766,9 @@ test("fetchAll reads a field stored in the document JSON", async () => {
 
 test("fetchAll crosses a relation whose ids live in the JSON", async () => {
   DocumentRepository.reset();
-  const database = new FakeDocumentDatabase();
-  new DocumentRepository(Line, new FakeDocumentStore(database, "lines"));
-  const orders = new DocumentRepository(Order, new FakeDocumentStore(database, "orders"));
+  const database = new MemoryDocumentDatabase();
+  new DocumentRepository(Line, new MemoryDocumentStore(database, "lines"));
+  const orders = new DocumentRepository(Order, new MemoryDocumentStore(database, "orders"));
   const large = Line.make({ amount: 12 });
   const small = Line.make({ amount: 1 });
   await orders.save(Order.make({ lines: [large] }));
@@ -777,10 +787,10 @@ test("fetchAll crosses a relation whose ids live in the JSON", async () => {
 
 test("fetchAll keeps a promoted column and a JSON field in one question", async () => {
   DocumentRepository.reset();
-  const database = new FakeDocumentDatabase();
+  const database = new MemoryDocumentDatabase();
   const repository = new DocumentRepository(
     Note,
-    new FakeDocumentStore(database, "notes", ["title"]),
+    new MemoryDocumentStore(database, "notes", ["title"]),
     { columns: (note) => ({ title: note.title }) },
   );
   await repository.save(Note.make({ title: "Posted", name: "north" }));
@@ -801,7 +811,7 @@ test("fetchAll keeps a promoted column and a JSON field in one question", async 
 
 test("search pages any document store the same way: the keyset holds in memory too", async () => {
   DocumentRepository.reset();
-  const database = new FakeDocumentDatabase();
+  const database = new MemoryDocumentDatabase();
   const repository = notes(database);
   const titles = ["b", "", "a", "b", "", "c", "a"];
   const made = titles.map((title) => Note.make({ title: title || undefined, name: title }));

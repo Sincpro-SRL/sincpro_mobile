@@ -4,6 +4,11 @@ Engineering documentation for `@sincpro/mobile`. The root [`README.md`](../READM
 the product overview and summary; these documents go deep on specific subsystems, with
 component + sequence diagrams and the rationale behind each decision.
 
+## Desarrollo de módulos
+
+- [Listados, fichas, validación y lotes](records.md)
+- [TDD, dependencias aisladas, repositorios y cola](testing.md)
+
 ## Architecture
 
 - [**architecture-core.md**](architecture-core.md) — the core, and which part of the

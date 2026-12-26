@@ -2009,10 +2009,10 @@
   resolved "https://registry.yarnpkg.com/@sincpro/criteria/-/criteria-2.8.1.tgz#b8ba38a470a0038b9b737407d83d5a1c24eb105f"
   integrity sha512-cqmwIKU1vooMsbgU8km7zGS+GaB9E5owar/fEGDC8I5zf4Z2L2JSAR1ELCI0CRwuxQX+VsAZrXhzfEj9+Ov9ug==
 
-"@sincpro/mobile-ui@^3.3.0":
-  version "3.5.1"
-  resolved "https://registry.yarnpkg.com/@sincpro/mobile-ui/-/mobile-ui-3.5.1.tgz#df154ca0ce614cf638e5fc0a80472a7f2ed9e124"
-  integrity sha512-Kvf8q5jWuHGaTp9cO9eSdWXeYBEGvEJazUSt4Pimce4ofPuUJObEi548Whd3ywtG8wfU6yVuCk5LeG5f9LC9DA==
+"@sincpro/mobile-ui@^3.6.0":
+  version "3.6.0"
+  resolved "https://registry.yarnpkg.com/@sincpro/mobile-ui/-/mobile-ui-3.6.0.tgz#58b72f2084e14cd7200d9191b658d29b02275e31"
+  integrity sha512-uQUirz4RBrllChegeVHW49or7ekreQ+S4xsE5ocah4bs87S+ZTPq1XdEawl3PbmHM/+lScrXT1+fo3VIUf7gHA==
   dependencies:
     "@babel/runtime" "^7.29.13"
     big.js "^7.0.1"

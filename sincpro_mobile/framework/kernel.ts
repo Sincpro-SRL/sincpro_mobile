@@ -1,9 +1,4 @@
-import {
-  type CommandType,
-  logger,
-  loggerAdapter,
-  Subscriber,
-} from "@sincpro/client-framework";
+import { logger, loggerAdapter, type Subscriber } from "@sincpro/client-framework";
 import type { IMigration } from "@sincpro/mobile/domain/database";
 import {
   applyMigrationStep,
@@ -28,6 +23,7 @@ import { onceUntilFailure } from "@sincpro/mobile/tools/utils/once";
 
 import type { DomainModule } from "./domain_module";
 import { type LifecycleHook, runLifecycle } from "./lifecycle";
+import { moduleSubscriber } from "./module_subscriber";
 
 export class Kernel {
   private readonly modules: DomainModule[];
@@ -79,19 +75,7 @@ export class Kernel {
    * handlers — and takes the Commands they consume.
    */
   subscriberFor(activeDomains: ReadonlySet<string>): Subscriber {
-    const commands: CommandType[] = [];
-    const active = this.modules.filter((module) => activeDomains.has(module.key));
-    for (const module of active) {
-      for (const command of module.consumes()) {
-        if (!commands.includes(command)) commands.push(command);
-      }
-    }
-    const subscriber = new Subscriber("mobile", { commands });
-    for (const module of active) {
-      for (const boundedContext of module.boundedContexts())
-        subscriber.addBus(boundedContext);
-    }
-    return subscriber;
+    return moduleSubscriber(this.modules.filter((module) => activeDomains.has(module.key)));
   }
 
   /**

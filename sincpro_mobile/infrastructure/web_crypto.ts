@@ -1,5 +1,3 @@
-import * as Crypto from "expo-crypto";
-
 type RandomSource = {
   getRandomValues?: <T extends ArrayBufferView>(array: T) => T;
   randomUUID?: () => string;
@@ -26,6 +24,8 @@ export function installWebCrypto(): void {
   ) {
     return;
   }
+  // Load the native bridge only on platforms missing Web Crypto.
+  const Crypto: typeof import("expo-crypto") = require("expo-crypto");
   const missing: RandomSource = {
     getRandomValues:
       existing?.getRandomValues?.bind(existing) ??
