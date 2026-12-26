@@ -24,10 +24,16 @@ Enterprise mobile development has always been hard. Applications need to work wi
 
 ## ⚡ Quick Start
 
-Here is the minimum to get a working enterprise app running:
+Use an Expo SDK 58 host with React Native 0.88, React 19.3 and NativeWind 4.2.7
+or a newer 4.x version. Use Node 26 or later for the test harness. The host owns
+native dependencies. Install the required peers of both packages with Expo CLI
+if your package manager does not install them automatically. Check the resolved
+versions before creating a development build.
 
 ```bash
 npx expo install @sincpro/mobile @sincpro/mobile-ui
+npx expo install --check
+npx expo-doctor
 ```
 
 ```tsx
