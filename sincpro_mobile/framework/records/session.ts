@@ -205,7 +205,7 @@ export class RecordSession<
     }
   }
 
-  private accept(key: K, record: T) {
+  private accept(key: K, record: T, stale = false) {
     if (this.records.key(record) !== key)
       throw new Error("The answer belongs to another record");
     this.baseline = this.records.draft(record);
@@ -216,7 +216,7 @@ export class RecordSession<
       refreshError: undefined,
       record,
       draft: this.baseline,
-      stale: false,
+      stale,
       status: "ready",
       dirty: false,
       issues: [],
@@ -269,11 +269,12 @@ export class RecordSession<
       this.cancel();
       return false;
     }
+    this.reading?.abort();
     this.update({ status: "saving", failure: undefined, error: undefined });
     let saved: T;
     try {
       saved = await this.records.write(record, draft);
-      this.accept(key, saved);
+      this.accept(key, saved, !!this.state.stale);
     } catch (error) {
       this.refused = uniqueIssues((this.records.issuesOf ?? issuesOf)(error));
       this.update({
@@ -285,6 +286,7 @@ export class RecordSession<
       });
       return false;
     }
+    if (this.state.stale && !this.state.pending) void this.invalidate();
     this.committed?.(saved);
     onSaved?.(saved);
     return true;

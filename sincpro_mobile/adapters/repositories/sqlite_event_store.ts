@@ -145,6 +145,15 @@ export class SqliteEventStore implements MessageStore {
   readonly table = DATABASE_TABLES.STORED_EVENTS;
   private classOf: (name: string) => object | undefined = () => undefined;
 
+  private readonly retries = new Set<(id: string, name: string) => void>();
+
+  onRetry(listener: (id: string, name: string) => void) {
+    this.retries.add(listener);
+    return () => {
+      this.retries.delete(listener);
+    };
+  }
+
   /** How a event's name is read as its class: its label on the screens. */
   useCatalog(classOf: (name: string) => object | undefined): void {
     this.classOf = classOf;
@@ -281,6 +290,7 @@ export class SqliteEventStore implements MessageStore {
         record.id,
       );
       moved += result.changes;
+      if (result.changes) for (const notify of this.retries) notify(record.id, record.name);
     }
     return moved;
   }

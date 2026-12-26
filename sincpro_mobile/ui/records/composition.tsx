@@ -10,6 +10,7 @@ import {
   type RecordTarget,
   type RecordView,
   RecordWorkspace,
+  sameOffer,
   targetId,
 } from "@sincpro/mobile/records";
 import { Actions } from "@sincpro/mobile-ui/Actions";
@@ -75,6 +76,7 @@ export function useRecordBlock<T extends object, K extends RecordKey, D extends 
     screen.leaving ||
     !!screen.pending ||
     state?.status === "saving" ||
+    state?.status === "loading" ||
     !!(target && screen.running.includes(targetId(target)));
   const record = state?.record;
   function offers(...actions: RecordAction<T>[]) {
@@ -188,10 +190,8 @@ function useActionPress(workspace: RecordWorkspace, offers: readonly RecordOffer
       });
       if (!confirmed) return;
     }
-    const current = live.current.find(
-      (o) => offerId(o) === offerId(offer) && o.subject === offer.subject,
-    );
-    if (current) await workspace.run(current);
+    const current = live.current.find((o) => sameOffer(o, offer));
+    if (current && workspace.available(current)) await workspace.run(offer);
   };
 }
 

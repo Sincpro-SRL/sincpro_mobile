@@ -34,6 +34,7 @@ export interface RecordOffer {
   readonly target: RecordTarget;
   readonly group: string;
   readonly subject: object;
+  readonly action: symbol;
   readonly label: string;
   readonly primary?: boolean;
   readonly danger?: boolean;
@@ -54,7 +55,7 @@ export type ActionSpec<T, R> = {
   confirm?: (row: T) => string;
   affects?: (row: T, result: R) => readonly RecordTarget[];
 } & (
-  | { command: (row: T) => Command<R>; run?: never }
+  | { command: (row: T) => Command<R>; bus?: CommandBus; run?: never }
   | { run: (row: T) => Promise<R> | R; command?: never }
 );
 export interface RecordAction<T> {
@@ -68,27 +69,39 @@ export function recordAction<T extends object, K extends RecordKey, R>(
     announcesWrites?: boolean;
     records: { key: (row: T) => K; bus: CommandBus };
   },
-  spec: ActionSpec<NoInfer<T>, R>,
+  definition: ActionSpec<NoInfer<T>, R>,
 ): RecordAction<T> {
+  const spec = { ...definition },
+    action = Symbol(spec.id);
   return {
     offer(row, current = () => true) {
       if (spec.when && !spec.when(row)) return undefined;
       const target = { entity: view.entity, key: view.records.key(row) };
+      const labelOf = () => (typeof spec.label === "function" ? spec.label(row) : spec.label);
+      const label = labelOf(),
+        confirmation = spec.confirm?.(row);
       return {
         target,
         subject: row,
+        action,
         group: view.title,
         id: spec.id,
-        label: typeof spec.label === "function" ? spec.label(row) : spec.label,
+        label,
         primary: spec.primary,
         danger: spec.danger,
         requiresNetwork: spec.requiresNetwork,
         blocked: spec.blocked?.(row),
-        confirmation: spec.confirm?.(row),
-        current: () => current() && (spec.when?.(row) ?? true) && !spec.blocked?.(row),
+        confirmation,
+        current: () =>
+          current() &&
+          (spec.when?.(row) ?? true) &&
+          !spec.blocked?.(row) &&
+          view.records.key(row) === target.key &&
+          labelOf() === label &&
+          spec.confirm?.(row) === confirmation,
         async execute() {
           const result = spec.command
-            ? await view.records.bus.execute(spec.command(row))
+            ? await (spec.bus ?? view.records.bus).execute(spec.command(row))
             : await spec.run(row);
           return (
             spec.affects?.(row, result) ??
@@ -101,6 +114,20 @@ export function recordAction<T extends object, K extends RecordKey, R>(
 }
 export function offerId(offer: RecordOffer) {
   return JSON.stringify([targetId(offer.target), offer.id]);
+}
+
+/** The values someone confirmed must still describe the same action on the same row. */
+export function sameOffer(a: RecordOffer, b: RecordOffer) {
+  return (
+    a.action === b.action &&
+    a.subject === b.subject &&
+    offerId(a) === offerId(b) &&
+    a.label === b.label &&
+    a.confirmation === b.confirmation &&
+    a.danger === b.danger &&
+    a.group === b.group &&
+    a.requiresNetwork === b.requiresNetwork
+  );
 }
 
 export function actionMenu(offers: readonly RecordOffer[], entry?: RecordTarget) {

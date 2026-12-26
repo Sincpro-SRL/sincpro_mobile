@@ -508,3 +508,24 @@ test("a rejected receipt is distinguishable from a conflict or a missing message
   assert.equal(receipt.snapshot().status, "unknown");
   receipt.dispose();
 });
+
+test("a retry while offline resets only its own mounted receipt until delivery", async () => {
+  const { storedRecordDelivery } =
+    await import("@sincpro/mobile/entrypoints/ui/record_delivery");
+  const rejected = storedRecordDelivery(NetworkEvent.eventName);
+  const event = newEvent(NetworkEvent, { value: "retry-me" }),
+    envelope = envelopeOf(event);
+  failures.push(new DomainValidationError("invalid"));
+  await eventStore.add(storedMessageOf("event", event, envelope));
+  await eventDelivery.drain();
+  await rejected.track(envelope.id);
+  assert.equal(rejected.snapshot().status, "rejected");
+  eventDelivery.setOnline(false);
+  assert.equal(await eventStore.retry([envelope.id]), 1);
+  assert.equal(rejected.snapshot().status, "pending");
+  eventDelivery.setOnline(true);
+  await eventDelivery.drain();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(rejected.snapshot().status, "delivered");
+  rejected.dispose();
+});

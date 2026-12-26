@@ -385,3 +385,148 @@ test("observers see the action enabled again after saving from the shared review
   assert.equal(enabled, true);
   w.dispose();
 });
+
+test("reciprocal placement declarations agree while precedence cycles fail", () => {
+  const point = recordPoint<{ title: string }>("items");
+  const a = point.add({ id: "a", before: "b", title: "A" });
+  const b = point.add({ id: "b", after: "a", title: "B" });
+  assert.deepEqual(
+    point.collect([b, a]).map((p) => p.id),
+    ["a", "b"],
+  );
+  assert.throws(
+    () => point.collect([a, point.add({ id: "b", before: "a", title: "B" })]),
+    /Circular/,
+  );
+});
+test("disposing from a synchronous receipt notification releases the pending registration", async () => {
+  const { RecordDelivery } = await import("@sincpro/mobile/records");
+  let off = 0,
+    reads = 0;
+  const d = new RecordDelivery({
+    read: async () => {
+      reads++;
+      return "pending";
+    },
+    follow(_, receive) {
+      receive("rejected");
+      return () => {
+        off++;
+      };
+    },
+  });
+  d.subscribe(() => {
+    if (d.snapshot().status === "rejected") d.dispose();
+  });
+  await d.track("first");
+  assert.equal(off, 1);
+  assert.equal(reads, 0);
+  assert.equal(d.snapshot().status, "local");
+});
+test("a pre-save refresh cannot replace an entity updated in place", async () => {
+  const { view } = catalog("users.Member"),
+    w = new RecordWorkspace();
+  const editor = await w.open(view, 0);
+  const late = Promise.withResolvers<Row>();
+  view.records.read = () => late.promise;
+  view.records.write = async (row, draft) => {
+    row.name = draft.name;
+    row.version++;
+    return row;
+  };
+  const refreshing = editor.invalidate();
+  editor.change({ name: "new" });
+  assert.equal(await editor.save(), true);
+  late.resolve({ id: 0, name: "old", version: 1 });
+  await refreshing;
+  assert.equal(editor.snapshot().record?.version, 2);
+  w.dispose();
+});
+test("a change during a pending save is reconciled before allowing another action", async () => {
+  const { view, rows } = catalog("users.Member"),
+    w = new RecordWorkspace();
+  const editor = await w.open(view, 0);
+  const delayed = Promise.withResolvers<Row>();
+  view.records.write = () => delayed.promise;
+  editor.change({ name: "second" });
+  const saving = editor.save();
+  rows.set(0, { id: 0, name: "third", version: 3 });
+  await editor.invalidate();
+  delayed.resolve({ id: 0, name: "second", version: 2 });
+  await saving;
+  await tick();
+  assert.equal(editor.snapshot().record?.version, 3);
+  assert.equal(editor.snapshot().stale, false);
+  w.dispose();
+});
+test("the initiating screen can unmount while another still needs the commit", async () => {
+  const { view } = catalog("billing.Payment"),
+    feed = changeFeed(),
+    reader = new RecordWorkspace(feed);
+  let count = 0;
+  reader.watch(view.entity, () => count++);
+  const first = new RecordWorkspace(feed),
+    editor = await first.open(view, 0);
+  const delayed = Promise.withResolvers<Row>();
+  view.records.write = () => delayed.promise;
+  editor.change({ name: "second" });
+  const saving = editor.save();
+  first.dispose();
+  delayed.resolve({ id: 0, name: "second", version: 2 });
+  await saving;
+  await tick();
+  assert.equal(count, 1);
+  const second = new RecordWorkspace(feed),
+    finish = Promise.withResolvers<void>();
+  const action = recordAction(view, {
+    id: "post",
+    label: "Post",
+    run: () => finish.promise,
+    affects: (r) => [view.target(r.id)],
+  });
+  const running = second.run(action.offer({ id: 0, name: "second", version: 2 })!);
+  second.dispose();
+  finish.resolve();
+  await running;
+  await tick();
+  assert.equal(count, 2);
+  reader.dispose();
+});
+test("a confirmation cannot authorize a replacement callback or different terms", async () => {
+  const { sameOffer } = await import("@sincpro/mobile/records");
+  const { view } = catalog("payments.Payment");
+  const row = { id: 0, name: "April", version: 1 };
+  const spec = {
+    id: "approve",
+    label: "Approve",
+    confirm: (r: Row) => r.name,
+    run: () => true,
+  };
+  const action = recordAction(view, spec),
+    offered = action.offer(row)!;
+  assert.equal(sameOffer(offered, action.offer(row)!), true);
+  assert.equal(
+    sameOffer(offered, recordAction(view, { ...spec, run: () => false }).offer(row)!),
+    false,
+  );
+  row.name = "July";
+  assert.equal(offered.current(), false);
+  assert.equal(sameOffer(offered, action.offer(row)!), false);
+});
+
+test("an action can use a different bounded context from the editor", async () => {
+  const read = catalog("payments.Payment"),
+    write = catalog("billing.Actions");
+  const screen = new RecordWorkspace(),
+    editor = await screen.open(read.view, 0);
+  const action = recordAction(read.view, {
+    id: "post",
+    label: "Post",
+    bus: write.view.records.bus,
+    command: (r) => new Save(r),
+  });
+  assert.equal(await screen.run(action.offer(editor.snapshot().record!)!), true);
+  assert.equal(write.calls.writes, 1);
+  assert.equal(read.calls.writes, 0);
+  screen.dispose();
+});

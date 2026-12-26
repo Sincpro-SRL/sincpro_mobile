@@ -28,6 +28,10 @@ function Dues({
   row: Payment;
   onSeeAll?: (source: Resource<Due>) => void;
 }) {
+  const removals = useMemo(
+    () => new Map(row.dues.map((due) => [due, [model.remove(due)]])),
+    [model, row],
+  );
   const source = useMemo(() => resource(fromRows(row.dues, { identity: "id" })), [row]);
   return (
     <RecordScreen.Related
@@ -53,7 +57,7 @@ function Dues({
           </Typography.Text>
           <RecordScreen.Actions
             inline
-            offers={block.offers(model.remove(due))}
+            offers={block.offers(...(removals.get(due) ?? []))}
             workspace={block.workspace}
           />
         </View>
@@ -80,13 +84,17 @@ export function Collection({
   const payment = useRecordBlock(workspace, model.payments, paymentId);
   const member = useRecordBlock(workspace, model.members, payment.state?.record?.memberId);
   const [editing, setEditing] = useState(false);
-  const edit = recordAction(model.members, {
-    id: "rename",
-    label: "Editar socio",
-    primary: true,
-    when: () => !editing,
-    run: () => setEditing(true),
-  });
+  const edit = useMemo(
+    () =>
+      recordAction(model.members, {
+        id: "rename",
+        label: "Editar socio",
+        primary: true,
+        when: () => !editing,
+        run: () => setEditing(true),
+      }),
+    [model, editing],
+  );
   const summary = (
     <RecordScreen.Aggregate block={payment}>
       {({ record }) => (

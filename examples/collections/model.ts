@@ -1,6 +1,9 @@
 import {
   apiOf,
+  BoundedContext,
   type ChangeFeed,
+  Command,
+  Feature,
   operation,
   type OperationTransport,
 } from "@sincpro/client-framework";
@@ -194,12 +197,53 @@ export function localCollections(
   );
 }
 
+class CommandApprovePayment extends Command<void> {
+  constructor(readonly input: Version) {
+    super();
+  }
+}
+class CommandRemoveDue extends Command<void> {
+  constructor(readonly input: Version & { dueId: string }) {
+    super();
+  }
+}
+
+function paymentActions(transport: OperationTransport) {
+  const api = apiOf({ approvePayment, removeDue }, transport);
+  const billingBoundedContext = new BoundedContext("billing").expectErrors(
+    AggregateNotFound,
+    DomainValidationError,
+    StaleAggregate,
+  );
+  billingBoundedContext.feature(CommandApprovePayment)(
+    class ApprovePayment extends Feature<CommandApprovePayment, void> {
+      execute({ input }: CommandApprovePayment) {
+        return api.approvePayment(input, {
+          idempotencyKey: `approve-${input.id}-${input.version}`,
+          signal: this.signal,
+        });
+      }
+    },
+  );
+  billingBoundedContext.feature(CommandRemoveDue)(
+    class RemoveDue extends Feature<CommandRemoveDue, void> {
+      execute({ input }: CommandRemoveDue) {
+        return api.removeDue(input, {
+          idempotencyKey: `remove-${input.id}-${input.dueId}-${input.version}`,
+          signal: this.signal,
+        });
+      }
+    },
+  );
+  return billingBoundedContext;
+}
+
 export const amount = (cents: number) => "Bs " + (cents / 100).toFixed(2);
 export function collections(
   transport: OperationTransport,
   { approvalRequiresNetwork = false } = {},
 ) {
-  const api = apiOf({ approvePayment, removeDue }, transport);
+  const bus = paymentActions(transport);
   const payment = payments.view(transport);
   return {
     members: members.view(transport),
@@ -213,11 +257,8 @@ export function collections(
       when: (r) => !r.approved,
       blocked: (r) => (r.total() <= 0 ? "Sin cuotas" : undefined),
       confirm: (r) => "Confirmá el cobro de " + amount(r.total()),
-      run: (r) =>
-        api.approvePayment(
-          { id: r.uuid, version: r.version },
-          { idempotencyKey: `approve-${r.uuid}-${r.version}` },
-        ),
+      bus,
+      command: (r) => new CommandApprovePayment({ id: r.uuid, version: r.version }),
     }),
     remove: (due: Due) =>
       recordAction(payment, {
@@ -226,7 +267,9 @@ export function collections(
         danger: true,
         when: (r) => !r.approved && r.dues.includes(due),
         confirm: (r) => "El nuevo total será " + amount(r.total() - due.cents),
-        run: (r) => api.removeDue({ id: r.uuid, version: r.version, dueId: due.id }),
+        bus,
+        command: (r) =>
+          new CommandRemoveDue({ id: r.uuid, version: r.version, dueId: due.id }),
       }),
   };
 }

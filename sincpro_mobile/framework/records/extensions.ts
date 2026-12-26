@@ -19,21 +19,19 @@ export function recordPoint<T extends object>(name: string) {
       const parts = additions.filter((a) => a.point === point).map((a) => a.piece);
       const ids = new Set(parts.map((p) => p.id));
       if (ids.size !== parts.length) throw new Error("Duplicate addition to " + name);
-      const placed = new Set<string>(),
-        active = new Set<string>(),
-        result: RecordPiece<T>[] = [];
-      function place(p: RecordPiece<T>) {
-        if (active.has(p.id)) throw new Error("Circular placement at " + p.id);
-        if (placed.has(p.id)) return;
-        active.add(p.id);
-        parts.filter((a) => a.before === p.id).forEach(place);
-        result.push(p);
-        parts.filter((a) => a.after === p.id).forEach(place);
-        active.delete(p.id);
-        placed.add(p.id);
+      const predecessors = new Map(parts.map((p) => [p.id, new Set<string>()]));
+      for (const p of parts) {
+        if (p.before !== undefined) predecessors.get(p.before)?.add(p.id);
+        if (p.after !== undefined && ids.has(p.after)) predecessors.get(p.id)!.add(p.after);
       }
-      parts.filter((p) => !ids.has(p.before ?? p.after ?? "")).forEach(place);
-      parts.forEach(place);
+      const result: RecordPiece<T>[] = [];
+      while (predecessors.size) {
+        const next = parts.find((p) => predecessors.get(p.id)?.size === 0);
+        if (!next) throw new Error("Circular placement at " + name);
+        result.push(next);
+        predecessors.delete(next.id);
+        for (const remaining of predecessors.values()) remaining.delete(next.id);
+      }
       return result;
     },
   };

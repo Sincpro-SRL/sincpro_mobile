@@ -20,17 +20,24 @@ export class RecordDelivery extends SnapshotStore<RecordDeliveryState> {
   }
   async track(id?: string) {
     const current = ++this.generation;
-    this.off?.();
+    const previous = this.off;
     this.off = undefined;
+    previous?.();
+    if (current !== this.generation) return;
     this.update({ id, status: id === undefined ? "local" : "reading", error: undefined });
-    if (id === undefined) return;
+    if (id === undefined || current !== this.generation) return;
     let heard = false;
     try {
-      this.off = this.source.follow?.(id, (status) => {
+      const stop = this.source.follow?.(id, (status) => {
         if (current !== this.generation) return;
         heard = true;
         this.update({ status, error: undefined });
       });
+      if (current !== this.generation) {
+        stop?.();
+        return;
+      }
+      this.off = stop;
       const status = await this.source.read(id);
       if (current === this.generation && !heard) this.update({ status });
     } catch (error) {

@@ -16,13 +16,20 @@ export function storedRecordDelivery(name: string) {
       return row?.name === name ? statusOf(row) : "unknown";
     },
     follow(id, receive) {
-      return UIEventBus.on<StoredMessage>(
+      const settled = UIEventBus.on<StoredMessage>(
         name,
         (message) => {
           if (message.envelope.id === id) receive(statusOf(message));
         },
         { debounce: false },
       );
+      const retried = eventStore.onRetry((messageId, eventName) => {
+        if (messageId === id && eventName === name) receive("pending");
+      });
+      return () => {
+        settled();
+        retried();
+      };
     },
   });
 }

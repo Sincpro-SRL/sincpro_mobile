@@ -26,6 +26,7 @@ test("a consumer receives the guides, runnable example and every local link from
     ...guides,
     "examples/collections/Collections.tsx",
     "examples/collections/model.ts",
+    "examples/collections/tsconfig.json",
     "examples/collections/collections.test.ts",
     "examples/customers/customers.test.ts",
     "examples/customers/Customers.tsx",

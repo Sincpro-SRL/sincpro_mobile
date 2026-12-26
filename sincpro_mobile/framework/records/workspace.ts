@@ -104,7 +104,11 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
     };
   }
   announce(operation: string, targets: readonly RecordTarget[]) {
-    if (this.closed || !targets.length) return;
+    if (!this.closed) this.publish(operation, targets);
+  }
+  /** A commit still belongs to its original feed if the initiating screen unmounted. */
+  private publish(operation: string, targets: readonly RecordTarget[]) {
+    if (!targets.length) return;
     const entities = [...new Set(targets.map((t) => t.entity))];
     const keys = Object.fromEntries(
       entities.map((name) => [
@@ -145,7 +149,7 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
         if (view.announcesWrites) return;
         this.skip = session;
         try {
-          this.announce("save", [target]);
+          this.publish("save", [target]);
         } finally {
           this.skip = undefined;
         }
@@ -290,7 +294,7 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
     this.update({ running: [...this.state.running, id], problem: undefined });
     try {
       const affected = await offer.execute();
-      this.announce(offer.id, affected);
+      this.publish(offer.id, affected);
       return true;
     } catch (error) {
       const failure = failureOf(error);
