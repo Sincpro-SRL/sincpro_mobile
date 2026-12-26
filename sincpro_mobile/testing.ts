@@ -23,16 +23,28 @@ export function recordingNotifier(): Notifier & { readonly notices: readonly Not
   };
 }
 
-/** An independent registration table. Replace stateful dependencies for each scenario. */
+/** Copy registrations and supply or replace the ports for one scenario. Omitted values stay shared. */
 export function testContext<D extends object, C extends object>(
   source: BoundedContext<D, C>,
   dependencies: Partial<NoInfer<D>> = {},
 ) {
   const bus = source.fresh();
   for (const name of Object.keys(dependencies) as (keyof D & string)[]) {
-    bus.addDependency(name, dependencies[name] as D[typeof name], {
-      replaces: source.deps[name],
-    });
+    const value = dependencies[name] as D[typeof name];
+    let previous: D[typeof name];
+    try {
+      // Client 3.12 exposes dependencies through a proxy without a membership check.
+      previous = source.deps[name];
+    } catch (error) {
+      if (
+        !(error instanceof Error) ||
+        error.message !== `Dependency is not registered: ${name}`
+      )
+        throw error;
+      bus.addDependency(name, value);
+      continue;
+    }
+    bus.addDependency(name, value, { replaces: previous });
   }
   const started: ExecutionStarted[] = [];
   const completed: ExecutionCompleted[] = [];

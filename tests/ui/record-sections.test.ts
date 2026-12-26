@@ -48,3 +48,22 @@ test("notice intents stay with the host, preserving the toast id when actions ch
   assert.equal("action" in none, true);
   assert.equal(none.action, undefined);
 });
+
+test("the most specific field wins, with segment boundaries and explicit section priority", () => {
+  const sections = [
+    { id: "other", title: "Otros" },
+    { id: "all", title: "Todo", fields: ["lines"] },
+    { id: "line", title: "Primera", fields: ["lines.1"] },
+    { id: "amount", title: "Cantidad", fields: ["lines.1.amount"] },
+  ];
+  const issues = ["lines.1.amount", "lines.1.notes.text", "lines.10.notes", "linesExtra"].map(
+    (id) => ({ id, label: id, message: "Revisar" }),
+  );
+  const forced = { ...issues[0], section: "other" };
+  const grouped = sectionsWithIssues(sections, [...issues, forced]);
+  assert.deepEqual(
+    grouped.map((s) => s.errors),
+    [[issues[3], forced], [issues[2]], [issues[1]], [issues[0]]],
+  );
+  assert.throws(() => sectionsWithIssues([sections[0], sections[0]], []), /Duplicate/);
+});

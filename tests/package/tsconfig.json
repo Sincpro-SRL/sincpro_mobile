@@ -1,0 +1,8 @@
+{
+  "extends": "../../examples/customers/tsconfig.json",
+  "include": [
+    "../../examples/customers/**/*.ts",
+    "../../examples/customers/**/*.tsx",
+    "../types/record-fields.tsx"
+  ]
+}

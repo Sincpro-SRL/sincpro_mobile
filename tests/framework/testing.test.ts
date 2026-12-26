@@ -145,3 +145,18 @@ test("composition catches a second consumer and duplicate migrations without run
     ["ambiguous-command", "duplicate-migration", "ambiguous-command"],
   );
 });
+
+test("testContext supplies a missing port and replaces a registered one without mutating either original", async (t) => {
+  const counterBoundedContext = new BoundedContext<Dependencies>("without-bootstrap");
+  counterBoundedContext.feature(Add)(AddValue);
+  const values: number[] = [];
+  counterBoundedContext.addDependency("values", values);
+  const notifier = recordingNotifier();
+  const scenario = testContext(counterBoundedContext, { values: [], notifier });
+  t.after(() => scenario.dispose());
+  assert.equal(await scenario.bus.execute(new Add(8)), 1);
+  assert.deepEqual(scenario.bus.deps.values, [8]);
+  assert.deepEqual(values, []);
+  assert.equal(notifier.notices.length, 1);
+  assert.throws(() => counterBoundedContext.deps.notifier, /not registered/);
+});
