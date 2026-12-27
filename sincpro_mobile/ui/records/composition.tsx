@@ -318,8 +318,8 @@ function Root({
             <Feedback.Banner
               action={
                 <Actions.Button
-                  onPress={() => workspace.clearProblem()}
-                  title="Cerrar"
+                  onPress={() => workspace.clearProblem(state.problem)}
+                  title={state.problems.length > 1 ? "Cerrar y ver siguiente" : "Cerrar"}
                   variant="link"
                 />
               }
@@ -327,6 +327,13 @@ function Root({
                 state.problem.failure.kind === "conflict"
                   ? "El registro cambió. Revisá los datos antes de reintentar."
                   : "No se pudo completar la acción."
+              }
+              title={
+                state.problem.group +
+                " #" +
+                state.problem.target.key +
+                " · " +
+                state.problem.label
               }
               tone="danger"
             />

@@ -1,8 +1,12 @@
 import { changeFeed } from "@sincpro/client-framework";
 import { fromRows, resource } from "@sincpro/criteria";
 import type { Entity } from "@sincpro/mobile/domain/entity";
-import { StaleAggregate } from "@sincpro/mobile/exceptions";
+import { DomainValidationError, StaleAggregate } from "@sincpro/mobile/exceptions";
 import { installWebCrypto } from "@sincpro/mobile/infrastructure/web_crypto";
+import { RecordScreen, useRecordWorkspace } from "@sincpro/mobile/ui/records";
+import { Actions } from "@sincpro/mobile-ui/Actions";
+import { Dialog } from "@sincpro/mobile-ui/Dialog";
+import { Typography } from "@sincpro/mobile-ui/Typography";
 import type { Meta, StoryObj } from "@storybook/react-native";
 import { useState } from "react";
 
@@ -66,6 +70,55 @@ function Demo({
     <Collection {...data} entry={entry} online={online} />
   );
 }
+function FailedPayments() {
+  const workspace = useRecordWorkspace();
+  const [batch] = useState(() => {
+    const { payment, member } = seed();
+    const payments = [payment, seed().payment];
+    payments.forEach((row, index) => {
+      row.uuid = String(43 + index);
+      row.memberId = member.uuid;
+    });
+    const model = collections(
+      localCollections(
+        {
+          payments: {
+            ...fixture(Payment, payment),
+            get: async (id) => {
+              const row = payments.find((item) => item.uuid === id);
+              return row ? Payment.obj<Payment>(JSON.parse(row.asJSON())) : null;
+            },
+            save: async (row) => {
+              if (row.uuid === payment.uuid) throw new StaleAggregate("Versión anterior");
+              throw new DomainValidationError("Período cerrado");
+            },
+          },
+          members: fixture(Member, member),
+        },
+        workspace.changes,
+      ),
+    );
+    return payments.map((row) => model.approve.offer(row)!);
+  });
+  return (
+    <RecordScreen.Root title="Aprobación de pagos" workspace={workspace}>
+      <Typography.Text>Pagos #43 y #44 · María Vargas</Typography.Text>
+      <Actions.Button
+        onPress={async () => {
+          if (
+            !(await Dialog.requestConfirmation({
+              title: "Aprobar pagos",
+              message: "Confirmá el cobro de ambos pagos.",
+            }))
+          )
+            return;
+          await Promise.all(batch.map((offer) => workspace.run(offer)));
+        }}
+        title="Aprobar ambos pagos"
+      />
+    </RecordScreen.Root>
+  );
+}
 const meta = {
   title: "Framework/Cobranza",
   parameters: { layout: "fullscreen", ownsScroll: true, ownsTopInset: true },
@@ -77,3 +130,4 @@ export const Socio: Story = { render: () => <Demo entry="member" /> };
 export const SinRed: Story = { render: () => <Demo online={false} /> };
 export const Cuenta: Story = { render: () => <Demo details /> };
 export const SinCuenta: Story = { render: () => <Demo details withAccount={false} /> };
+export const Errores: Story = { render: () => <FailedPayments /> };
