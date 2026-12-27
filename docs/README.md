@@ -6,6 +6,7 @@ component + sequence diagrams and the rationale behind each decision.
 
 ## Desarrollo de módulos
 
+- [Compositor opcional, navegación y estado por sesión](composer.md)
 - [Ejemplo ejecutable de clientes](../examples/customers/README.md)
 - [Guía para agentes y revisores](agents.md)
 - [Recetas de extensión](extensions.md)

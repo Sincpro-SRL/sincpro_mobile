@@ -9,6 +9,7 @@ import {
   type StoredQueueOptions,
 } from "@sincpro/client-framework";
 
+import type { MobileRouter, ScreenVisit } from "./composer";
 import type { Notice, Notifier } from "./domain/notifier";
 import type { DomainModule } from "./framework/domain_module";
 import { moduleSubscriber } from "./framework/module_subscriber";
@@ -132,6 +133,27 @@ export function testDelivery(
     async setOnline(value: boolean) {
       online = value;
       if (value) await queue.drain();
+    },
+  };
+}
+
+/** Test the same screen contracts, with no navigation library or native bridge. */
+export function memoryRouter(): MobileRouter & {
+  readonly visits: readonly ScreenVisit[];
+  back(): void;
+} {
+  const visits: ScreenVisit[] = [];
+  return {
+    visits,
+    present(visit) {
+      visits.push(visit);
+    },
+    dismiss(visit) {
+      const index = visits.indexOf(visit);
+      if (index >= 0) visits.splice(index, 1);
+    },
+    back() {
+      visits.pop()?.removed();
     },
   };
 }

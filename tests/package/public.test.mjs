@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { BoundedContext } from "@sincpro/client-framework";
+import { createMobileComposer, createRuntime } from "@sincpro/mobile/composer";
 import { defineRecords, RecordBatch, RecordSession } from "@sincpro/mobile/records";
 import { testContext } from "@sincpro/mobile/testing";
 import { MemoryDocumentDatabase } from "@sincpro/mobile/testing/sqlite";
@@ -17,6 +18,8 @@ test("the published headless entries load in Node without Expo, TS loaders or na
   const batch = new RecordBatch();
   const result = await batch.run([1, 1, 2], async (key) => key);
   assert.equal(result.done, 2);
+  assert.equal(typeof createRuntime, "function");
+  assert.equal(typeof createMobileComposer, "function");
   assert.equal(typeof defineRecords, "function");
   assert.equal(typeof RecordSession, "function");
   assert.deepEqual(await new MemoryDocumentDatabase().store("notes").list(), []);

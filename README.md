@@ -16,6 +16,8 @@ Enterprise mobile development has always been hard. Applications need to work wi
 
 ## Desarrollo de módulos
 
+El host puede conservar su router y sus pantallas. El [compositor opcional y el estado por sesión](docs/composer.md) permiten conectar módulos y reutilizar solo las piezas necesarias. Expo Router es una opción para el host del ejemplo.
+
 - [Ejemplo ejecutable de clientes](examples/customers/README.md)
 - [Guía para agentes y revisores](docs/agents.md)
 - [Recetas de extensión](docs/extensions.md)
