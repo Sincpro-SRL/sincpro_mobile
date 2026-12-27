@@ -25,7 +25,8 @@ interface Editor {
   invalidate(): Promise<void>;
 }
 type Held = {
-  mounts: number;
+  /** Undefined for a standalone session that was never owned by a mounted block. */
+  mounts?: number;
   session: Editor;
   target: RecordTarget;
   title: string;
@@ -34,6 +35,14 @@ type Held = {
   opening?: Promise<boolean>;
 };
 type Transition = () => void | Promise<unknown>;
+export interface RecordProblem {
+  readonly target: RecordTarget;
+  readonly actionId: string;
+  readonly group: string;
+  readonly label: string;
+  readonly failure: Failure;
+  readonly error: unknown;
+}
 export interface WorkspaceState {
   online: boolean;
   dirty: readonly RecordTarget[];
@@ -41,7 +50,8 @@ export interface WorkspaceState {
   saving: boolean;
   leaving: boolean;
   running: readonly string[];
-  problem?: { target: RecordTarget; failure: Failure; error: unknown };
+  problems: readonly RecordProblem[];
+  problem?: RecordProblem;
 }
 function touches(change: Change, target: RecordTarget) {
   const keys = change.keys[target.entity];
@@ -59,6 +69,8 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
     string,
     { target: RecordTarget; revision: symbol; rows: Map<object, number> }
   >();
+  // ChangeFeed keys are strings. Keep only tokens across unmounts, never rows or offers.
+  private readonly revisions = new Map<string, Map<string, symbol>>();
   private readonly expired = new WeakMap<object, Set<string>>();
   private readonly offeredAt = new WeakMap<RecordOffer, symbol>();
   private readonly observers = new Map<(change: Change) => void, string>();
@@ -77,7 +89,14 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
     };
   }
   constructor(readonly changes: ChangeFeed = changeFeed()) {
-    super({ online: true, dirty: [], running: [], saving: false, leaving: false });
+    super({
+      online: true,
+      dirty: [],
+      running: [],
+      problems: [],
+      saving: false,
+      leaving: false,
+    });
   }
   private listen() {
     if (this.closed) throw new Error("Disposed record workspace");
@@ -99,11 +118,33 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
     });
   }
 
+  private revisionFor({ entity, key }: RecordTarget) {
+    let keys = this.revisions.get(entity);
+    if (!keys) {
+      keys = new Map();
+      this.revisions.set(entity, keys);
+    }
+    const id = String(key);
+    const revision = keys.get(id) ?? Symbol();
+    keys.set(id, revision);
+    return revision;
+  }
+
   private expireOffers(change?: Change) {
+    if (!change) this.revisions.clear();
+    else
+      for (const entity of change.entities) {
+        const keys = change.keys[entity];
+        if (!keys?.length) this.revisions.delete(entity);
+        else {
+          const revisions = this.revisions.get(entity);
+          for (const key of keys) revisions?.delete(key);
+        }
+      }
     let changed = false;
     for (const [id, slot] of this.presented) {
       if (change && !touches(change, slot.target)) continue;
-      slot.revision = Symbol();
+      slot.revision = this.revisionFor(slot.target);
       changed = true;
       const saved =
         this.skip && this.editors.get(id)?.session === this.skip
@@ -122,11 +163,14 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
   /** A dialog can outlive a render. Replacements share a revision until the target changes. */
   watchOffers(offers: readonly RecordOffer[]) {
     this.listen();
+    const restored = offers.some(
+      (offer) => this.offeredAt.has(offer) && !this.presented.has(targetId(offer.target)),
+    );
     const registered = offers.map((offer) => {
       const id = targetId(offer.target);
       const slot = this.presented.get(id) ?? {
         target: offer.target,
-        revision: Symbol(),
+        revision: this.revisionFor(offer.target),
         rows: new Map<object, number>(),
       };
       this.presented.set(id, slot);
@@ -135,6 +179,7 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
       slot.rows.set(row, (slot.rows.get(row) ?? 0) + 1);
       return { id, slot, row };
     });
+    if (restored) this.update({});
     let released = false;
     return () => {
       if (released) return;
@@ -220,16 +265,37 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
         }
       },
     );
-    const off = session.subscribe(() => this.changed());
-    this.editors.set(id, {
-      mounts: 0,
+    const held: Held = {
       target,
       title: view.title,
       session,
       definition: view.records,
-      off,
-    });
+      off: session.subscribe(() => {
+        this.changed();
+        if (held.mounts === 0) this.releaseReader(id, held);
+      }),
+    };
+    this.editors.set(id, held);
     return session;
+  }
+
+  private releaseReader(id: string, held: Held) {
+    if (held.session.snapshot().dirty) return;
+    queueMicrotask(() => {
+      if (
+        this.closed ||
+        held.mounts !== 0 ||
+        held.session.snapshot().dirty ||
+        this.editors.get(id) !== held ||
+        (this.state.pending && targetId(this.state.pending.target) === id)
+      )
+        return;
+      held.off();
+      this.invalid.delete(held);
+      this.editors.delete(id);
+      void held.session.leave();
+      this.changed();
+    });
   }
   /** Release clean readers on unmount. A folded editor with a draft still guards exit. */
   mount<T extends object, K extends RecordKey, D extends object>(
@@ -237,25 +303,16 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
     key: K,
   ) {
     const id = targetId(view.target(key));
-    const session = this.session(view, key),
-      held = this.editors.get(id)!;
-    held.mounts++;
+    this.session(view, key);
+    const held = this.editors.get(id)!;
+    held.mounts = (held.mounts ?? 0) + 1;
     void this.open(view, key);
+    let mounted = true;
     return () => {
-      held.mounts--;
-      queueMicrotask(() => {
-        if (
-          this.closed ||
-          held.mounts ||
-          session.snapshot().dirty ||
-          this.editors.get(id) !== held
-        )
-          return;
-        held.off();
-        this.invalid.delete(held);
-        this.editors.delete(id);
-        void session.leave();
-      });
+      if (!mounted) return;
+      mounted = false;
+      held.mounts = held.mounts! - 1;
+      if (!held.mounts) this.releaseReader(id, held);
     };
   }
   reading<T extends object, K extends RecordKey, D extends object>(
@@ -311,11 +368,17 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
       this.update({ leaving: false });
     }
   }
+  private finishDecision() {
+    const pending = this.state.pending;
+    this.next = undefined;
+    this.update({ pending: undefined, saving: false });
+    if (!pending) return;
+    const id = targetId(pending.target),
+      item = this.editors.get(id);
+    if (item?.mounts === 0) this.releaseReader(id, item);
+  }
   cancel() {
-    if (!this.state.saving) {
-      this.next = undefined;
-      this.update({ pending: undefined });
-    }
+    if (!this.state.saving) this.finishDecision();
   }
   async resolve(choice: "save" | "discard") {
     const { pending, saving } = this.state,
@@ -330,8 +393,7 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
         proceed = true;
       } else proceed = await item.session.save();
     } finally {
-      this.next = undefined;
-      this.update({ pending: undefined, saving: false });
+      this.finishDecision();
     }
     return proceed && !this.closed ? this.request(go) : false;
   }
@@ -364,14 +426,29 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
     if (!this.available(offer)) return false;
     const id = targetId(offer.target);
     const origin = this.editors.get(id);
-    this.update({ running: [...this.state.running, id], problem: undefined });
+    this.update({ running: [...this.state.running, id] });
     try {
       const affected = await offer.execute();
       this.publish(offer.id, affected);
+      const previous = this.problemFor(offer);
+      if (previous) this.clearProblem(previous);
       return true;
     } catch (error) {
       const failure = failureOf(error);
-      this.update({ problem: { target: offer.target, error, failure } });
+      const previous = this.problemFor(offer);
+      const problem = {
+        target: offer.target,
+        actionId: offer.id,
+        group: offer.group,
+        label: offer.label,
+        error,
+        failure,
+      };
+      this.setProblems(
+        previous
+          ? this.state.problems.map((item) => (item === previous ? problem : item))
+          : [...this.state.problems, problem],
+      );
       if (failure.kind === "conflict" && origin && this.editors.get(id) === origin)
         void origin.session.invalidate();
       return false;
@@ -379,14 +456,25 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
       this.update({ running: this.state.running.filter((key) => key !== id) });
     }
   }
-  clearProblem() {
-    this.update({ problem: undefined });
+  private problemFor(offer: RecordOffer) {
+    const id = targetId(offer.target);
+    return this.state.problems.find(
+      (item) => item.actionId === offer.id && targetId(item.target) === id,
+    );
+  }
+  private setProblems(problems: readonly RecordProblem[]) {
+    this.update({ problems, problem: problems[0] });
+  }
+  clearProblem(problem = this.state.problem) {
+    if (problem && this.state.problems.includes(problem))
+      this.setProblems(this.state.problems.filter((item) => item !== problem));
   }
   dispose() {
     this.closed = true;
     this.stop?.();
     this.observers.clear();
     this.presented.clear();
+    this.revisions.clear();
     this.invalid.clear();
     this.next = undefined;
     for (const held of this.editors.values()) {

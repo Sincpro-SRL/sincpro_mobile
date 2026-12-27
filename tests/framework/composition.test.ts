@@ -812,3 +812,171 @@ test("an old conflict does not invalidate an editor that opened during the actio
   assert.equal(next.snapshot().draft?.name, "keep");
   w.dispose();
 });
+
+test("memoized offers survive a gap only if their target stayed current", async () => {
+  const { view, rows } = catalog("billing.Payment"),
+    w = new RecordWorkspace();
+  const action = recordAction(view, { id: "approve", label: "Approve", run: () => true });
+  const offer = action.offer(rows.get(0)!)!;
+  w.watchOffers([offer])();
+  await tick();
+  w.announce("changed", [view.target(1)]);
+  const again = w.watchOffers([offer]);
+  assert.equal(w.available(offer), true);
+  assert.equal(await w.run(offer), true);
+  again();
+  w.dispose();
+});
+
+for (const scope of ["record", "entity", "refresh"]) {
+  test("a " + scope + " change during a gap invalidates a memoized offer", async () => {
+    const { view, rows } = catalog("billing.Payment"),
+      w = new RecordWorkspace();
+    const action = recordAction(view, { id: "approve", label: "Approve", run: () => true });
+    const offer = action.offer(rows.get(0)!)!;
+    w.watchOffers([offer])();
+    await tick();
+    if (scope === "record") w.announce("changed", [view.target(0)]);
+    else if (scope === "entity")
+      w.changes.announce({ operation: "changed", entities: [view.entity], keys: {} });
+    else w.refresh();
+    const fresh = action.offer({ id: 0, name: "new", version: 2 })!;
+    const stop = w.watchOffers([fresh, offer]);
+    assert.equal(await w.run(offer), false);
+    assert.equal(w.available(fresh), true);
+    stop();
+    w.dispose();
+  });
+}
+
+for (const choice of ["save", "discard"] as const) {
+  test("a folded draft releases its record after " + choice, async () => {
+    const { view, rows } = catalog("people.Member"),
+      w = new RecordWorkspace();
+    const fold = w.mount(view, 0);
+    await tick();
+    const reader = w.reading(view, 0)!;
+    reader.change({ name: "" });
+    fold();
+    await tick();
+    assert.equal(await w.request(() => {}), false);
+    assert.equal(await w.resolve("save"), false);
+    await tick();
+    assert.equal(w.reading(view, 0), reader);
+    reader.change({ name: "new" });
+    await w.request(() => {});
+    assert.equal(await w.resolve(choice), true);
+    await tick();
+    assert.equal(w.reading(view, 0), undefined);
+    const action = recordAction(view, { id: "call", label: "Call", run: () => true });
+    assert.equal(w.available(action.offer({ ...rows.get(0)! })!), true);
+    w.dispose();
+  });
+}
+
+test("concurrent failures survive unrelated actions and dismissals, successful retry removes its own", async () => {
+  const { view, rows } = catalog("billing.Payment"),
+    w = new RecordWorkspace();
+  const a = Promise.withResolvers<void>(),
+    b = Promise.withResolvers<void>();
+  let retry = false;
+  const approve = recordAction(view, {
+    id: "approve",
+    label: "Approve",
+    run: (row) => (retry ? undefined : row.id === 0 ? a.promise : b.promise),
+  });
+  const first = approve.offer(rows.get(0)!)!,
+    second = approve.offer(rows.get(1)!)!;
+  const one = w.run(first),
+    two = w.run(second);
+  b.reject(new StaleAggregate("changed"));
+  assert.equal(await two, false);
+  const conflict = w.snapshot().problem!;
+  a.reject(new Error("unavailable"));
+  assert.equal(await one, false);
+  assert.equal(w.snapshot().problem, conflict);
+  assert.equal(conflict.failure.kind, "conflict");
+  assert.equal(conflict.label, "Approve");
+  assert.deepEqual(
+    w.snapshot().problems.map((p) => p.target.key),
+    [1, 0],
+  );
+  const share = recordAction(view, {
+    id: "share",
+    label: "Share",
+    run: () => true,
+    affects: () => [],
+  });
+  assert.equal(await w.run(share.offer(rows.get(1)!)!), true);
+  assert.equal(w.snapshot().problem, conflict);
+  retry = true;
+  assert.equal(await w.run(first), true);
+  assert.deepEqual(w.snapshot().problems, [conflict]);
+  w.clearProblem();
+  assert.equal(w.snapshot().problem, undefined);
+  w.dispose();
+});
+
+test("closing an older banner cannot dismiss a newer failure or another record", async () => {
+  const { view, rows } = catalog("billing.Payment"),
+    w = new RecordWorkspace();
+  const action = recordAction(view, {
+    id: "approve",
+    label: "Approve",
+    run: () => {
+      throw new Error("unavailable");
+    },
+  });
+  const first = action.offer(rows.get(0)!)!;
+  await w.run(first);
+  const old = w.snapshot().problem!;
+  await w.run(action.offer(rows.get(1)!)!);
+  await w.run(first);
+  w.clearProblem(old);
+  assert.equal(w.snapshot().problems.length, 2);
+  w.clearProblem();
+  assert.equal(w.snapshot().problem?.target.key, 1);
+  w.dispose();
+});
+
+test("a list subscriber sees restored consent even if a new action is registered first", async () => {
+  const { view, rows } = catalog("billing.Payment"),
+    w = new RecordWorkspace();
+  const row = rows.get(0)!;
+  const approve = recordAction(view, { id: "approve", label: "Approve", run: () => true });
+  const share = recordAction(view, { id: "share", label: "Share", run: () => true });
+  const offer = approve.offer(row)!;
+  w.watchOffers([offer])();
+  await tick();
+  let enabled = w.available(offer);
+  assert.equal(enabled, false);
+  const off = w.subscribe(() => {
+    enabled = w.available(offer);
+  });
+  const stop = w.watchOffers([share.offer(row)!, offer]);
+  assert.equal(enabled, true);
+  off();
+  stop();
+  w.dispose();
+});
+
+test("remounting before cleanup and standalone sessions both retain their reader", async () => {
+  const { view } = catalog("people.Member"),
+    w = new RecordWorkspace();
+  const standalone = await w.open(view, 1);
+  const fold = w.mount(view, 0);
+  await tick();
+  const reader = w.reading(view, 0)!;
+  reader.change({ name: "pending" });
+  fold();
+  await tick();
+  reader.discard();
+  const close = w.mount(view, 0);
+  await tick();
+  assert.equal(w.reading(view, 0), reader);
+  assert.equal(w.reading(view, 1), standalone);
+  close();
+  await tick();
+  assert.equal(w.reading(view, 0), undefined);
+  w.dispose();
+});
