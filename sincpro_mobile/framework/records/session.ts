@@ -4,6 +4,15 @@ import { ChecksFailed } from "../../exceptions";
 import { type RecordIssue, type RecordKey, type Records, recordTrail } from "./definition";
 import { SnapshotStore } from "./store";
 
+/** A session-scoped handoff. No entity, raw error or live editor crosses the boundary. */
+export type DraftRecovery<S> = Promise<
+  | { status: "draft"; draft: S }
+  | { status: "failed"; kind: Failure["kind"]; draft: S }
+  | { status: "saved" }
+  | undefined
+>;
+type SaveListener = (kind?: Failure["kind"]) => void;
+
 export type RecordIntent<K> =
   { kind: "move"; key: K } | { kind: "leave" } | { kind: "reload" };
 export interface RecordState<T, K, D> {
@@ -60,6 +69,7 @@ export class RecordSession<
   readonly trail: readonly K[];
   private reading?: AbortController;
   private revision = 0;
+  private saveListeners = new Set<SaveListener>();
   private baseline?: Readonly<D>;
   private refused: readonly RecordIssue[] = [];
   constructor(
@@ -289,6 +299,35 @@ export class RecordSession<
     });
     if (this.state.stale) void this.invalidate();
   }
+  /** Capture only permitted fields. The signal belongs to the account, never to the outgoing visit. */
+  captureDraft<S>(
+    project: (record: T, draft: Readonly<D>) => S,
+    signal: AbortSignal,
+  ): DraftRecovery<S> {
+    const { dirty, record, draft, status, failure } = this.state;
+    if (signal.aborted || !dirty || !record || !draft) return Promise.resolve(undefined);
+    const listeners = this.saveListeners;
+    const copy = project(record, draft);
+    if (signal.aborted) return Promise.resolve(undefined);
+    if (status !== "saving")
+      return Promise.resolve(
+        failure
+          ? { status: "failed", kind: failure.kind, draft: copy }
+          : { status: "draft", draft: copy },
+      );
+    return new Promise((resolve) => {
+      function cancel() {
+        listeners.delete(done);
+        resolve(undefined);
+      }
+      function done(kind?: Failure["kind"]) {
+        signal.removeEventListener("abort", cancel);
+        resolve(kind ? { status: "failed", kind, draft: copy } : { status: "saved" });
+      }
+      listeners.add(done);
+      signal.addEventListener("abort", cancel, { once: true });
+    });
+  }
   async save(onSaved?: (record: T) => void) {
     if (this.state.pending) return false;
     return this.commit(onSaved);
@@ -300,6 +339,9 @@ export class RecordSession<
       this.cancel();
       return false;
     }
+    // Bind recovery to this attempt even if a subscriber starts another save immediately.
+    const listeners = new Set<SaveListener>();
+    this.saveListeners = listeners;
     const interruptedRefresh = !!this.reading && !this.reading.signal.aborted;
     this.reading?.abort();
     this.update({
@@ -309,10 +351,13 @@ export class RecordSession<
       error: undefined,
     });
     let saved: T;
+    let refused: Failure["kind"] | undefined;
     try {
       saved = await this.records.write(record, draft);
       this.accept(key, saved, !!this.state.stale);
     } catch (error) {
+      const refusal = failureOf(error);
+      refused = refusal.kind;
       this.refused = uniqueIssues((this.records.issuesOf ?? issuesOf)(error));
       this.update({
         status: "ready",
@@ -320,9 +365,12 @@ export class RecordSession<
         issues: this.refused,
         stale: interruptedRefresh || this.state.stale,
         error,
-        failure: failureOf(error),
+        failure: refusal,
       });
       return false;
+    } finally {
+      for (const done of listeners) done(refused);
+      listeners.clear();
     }
     if (this.state.stale && !this.state.pending) void this.invalidate();
     this.committed?.(saved);

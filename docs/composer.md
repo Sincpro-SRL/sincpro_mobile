@@ -93,7 +93,7 @@ Implementar `MobileRouter` con dos callbacks síncronos. `present(visit)` pide a
 El [adaptador de rutas por archivo](../examples/composer/routes.ts) ejemplifica un host Expo Router. El host define su archivo `app/(private)/visit/[visit].tsx` y traduce `push` a su router. El parámetro `visit` permite buscar `composer.find(key)` y montar `<ScreenOutlet visit={current} />` bajo el provider. Si la visita ya no existe, salir a un destino seguro. Implementar `close(key)` comprobando qué visita se retira. Un `back()` incondicional puede cerrar la pantalla equivocada. Un host con navegación programática puede enviar la visita directamente a su propio contenedor. Ninguno de los dos requiere rutas en las librerías.
 
 1. Para eventos internos usar `composer.open(referencia, params)`. Para enlaces externos, el host valida origen y ruta, extrae el valor una vez y llama a `composer.openLink(id, raw)`. Solo las pantallas con `decode` admiten enlaces. Los ids de visita son efímeros y privados. En arranque en frío abrir una referencia pública nueva.
-2. Para esperar un resultado usar `await composer.pick(referencia, params, { signal })`. `finish(valor)` cierra y devuelve el resultado. `cancel()`, el aborto del llamador y la retirada nativa devuelven `undefined`. Reservar ese valor para cancelación. El resultado se confirma cuando el host completa la apertura y el cierre y el acceso sigue vigente. Si la ruta ya se retiró durante la apertura, el selector se cancela sin repetir el cierre. Un fallo del adaptador rechaza la promesa. La señal de una visita se cancela al cerrarla.
+2. Para esperar un resultado usar `await composer.pick(referencia, params, { signal })`. `finish(valor)` cierra y devuelve el resultado. `cancel()`, el aborto del llamador y la retirada nativa devuelven `undefined`. Reservar ese valor para cancelación. El resultado se entrega al retornar los callbacks síncronos `present` y `dismiss`, si el acceso sigue vigente. El router puede completar la transición nativa después. Para encadenar un gesto o una animación, esperar el evento de finalización del navegador del host. Si la ruta ya se retiró durante la apertura, el selector se cancela sin repetir el cierre. Un fallo del adaptador rechaza la promesa. La señal de una visita se cancela al cerrarla.
 3. En un editor interceptar la salida antes de quitar la ruta y usar `workspace.request(() => visit.cancel())`. El guard resuelve borradores según la [guía de fichas](composition.md). Una salida ya autorizada no debe volver a interceptarse. Si el host ya retiró la visita, llamar una sola vez a `visit.removed()` para cancelar el resultado sin pedir otro retroceso. Perder el foco o desmontar un componente temporalmente no implica retirar su ruta.
 4. Para un flujo que sobreviva al cierre de la app guardar el estado de negocio y reabrir por referencia. El compositor no persiste promesas ni descarga paquetes de terceros.
 
@@ -101,33 +101,71 @@ El [adaptador de rutas por archivo](../examples/composer/routes.ts) ejemplifica 
 
 La pérdida de acceso cierra la vista incluso con cambios pendientes. Si la política de la app permite recuperar borradores durante esa misma sesión, registrar `onRevoke` desde la pantalla. El callback se ejecuta de forma síncrona antes de abortar la visita. Devolver la función de desuscripción desde el efecto de React. El cierre normal y `runtime.dispose()` omiten esta recuperación. Si la política requiere eliminar los datos al revocar el acceso, omitir el callback.
 
+Si ya empezó una escritura, conservar el resultado de `session.captureDraft` fuera de la pantalla. La proyección copia en ese instante únicamente los campos autorizados. La promesa queda asociada al intento en curso aunque se desmonte el editor o se inicie otro guardado. Usar la señal del runtime de la cuenta. La señal de la visita se cancela al cerrar la vista y perdería precisamente la recuperación que se necesita.
+
 ```ts
 import { defineState, type MobileRuntime, type ScreenProps } from "@sincpro/mobile/composer";
+import type { DraftRecovery, RecordSession } from "@sincpro/mobile/records";
 
-type Draft = { id: string; version: number; name: string };
-const drafts = defineState<ReadonlyMap<string, Draft>>("customers.drafts", () => new Map());
+type Customer = { id: string; version: number; name: string };
+type Edit = { name: string };
+const drafts = defineState<ReadonlyMap<string, DraftRecovery<Customer>>>(
+  "customers.drafts",
+  () => new Map(),
+);
 
 export function keepCustomerDraft(
   runtime: MobileRuntime,
   props: ScreenProps<{ id: string }>,
-  readDirty: () => Draft | undefined,
+  session: RecordSession<Customer, string, Edit>,
 ) {
   return props.onRevoke(() => {
-    const draft = readDirty();
-    if (draft && draft.id === props.params.id) {
-      runtime.update(drafts, (current) =>
-        new Map(current).set(draft.id, {
-          id: draft.id,
-          version: draft.version,
-          name: draft.name,
-        }),
-      );
-    }
+    const id = props.params.id;
+    const state = session.snapshot();
+    if (!state.dirty || state.key !== id) return;
+    const recovery = session.captureDraft(
+      (record, edit) => ({ id: record.id, version: record.version, name: edit.name }),
+      runtime.signal,
+    );
+    runtime.update(drafts, (current) => new Map(current).set(id, recovery));
   });
+}
+
+export async function reopen(
+  runtime: MobileRuntime,
+  props: ScreenProps<{ id: string }>,
+  session: RecordSession<Customer, string, Edit>,
+) {
+  const id = props.params.id;
+  const pending = runtime.get(drafts).get(id);
+  const outcome = await pending;
+  if (
+    runtime.signal.aborted ||
+    props.signal.aborted ||
+    runtime.get(drafts).get(id) !== pending
+  )
+    return;
+  if (!(await session.open(id))) return;
+  if (
+    runtime.signal.aborted ||
+    props.signal.aborted ||
+    runtime.get(drafts).get(id) !== pending
+  )
+    return;
+  return { current: session.snapshot().record, outcome };
 }
 ```
 
-Conservar solo los campos permitidos. No ejecutar Commands ni retener el editor. Cuando se restablezca el acceso, volver a consultar el registro y verificar su versión y permisos antes de ofrecer la recuperación. Limpiar la copia al guardar o descartarla. Si pueden coexistir varios borradores del mismo cliente, incluir también la identidad del flujo en la clave.
+Usar una sesión nueva al reabrir. Si se usa `useRecordBlock`, esperar la recuperación en el contenedor antes de montar al hijo que inicia la lectura. Comprobar acceso y versión tras la espera. No volver a ejecutar el guardado automáticamente.
+
+| Resultado   | Acción al volver                                                                                                               |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `saved`     | La escritura terminó con éxito. Mostrar la lectura nueva sin restaurar encima el borrador.                                     |
+| `draft`     | Hay cambios locales. Comparar la versión y ofrecer recuperar los campos.                                                       |
+| `failed`    | Revisar `kind` y `draft`. Ante un conflicto, reconciliar. Si el resultado remoto es incierto, verificarlo antes de reintentar. |
+| `undefined` | No hay cambios que rescatar o se canceló la recuperación. Al cerrar la cuenta, salir del flujo sin leer.                       |
+
+Limpiar la copia al guardar o descartarla si aún es la misma promesa. Si pueden coexistir varios borradores del mismo cliente, incluir la identidad del flujo en la clave. Cancelar la recuperación no revierte una escritura que ya comenzó. El seguimiento vive en memoria. Para recuperar el resultado después de reiniciar el proceso, usar la [entrega durable](composition.md).
 
 ## Pruebas
 

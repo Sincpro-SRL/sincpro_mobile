@@ -261,3 +261,65 @@ test("saving before navigation notifies the host of the confirmed record once be
   assert.equal(session.snapshot().position, 2);
   assert.equal(session.snapshot().pending, undefined);
 });
+
+test("draft recovery skips clean editors and canceled scopes, projecting only allowed fields", async () => {
+  const { session } = setup(async (c) => c.entry);
+  const scope = new AbortController();
+  await session.open(0);
+  const forbidden = () => assert.fail("must not capture");
+  assert.equal(await session.captureDraft(forbidden, scope.signal), undefined);
+  session.change({ title: "draft" });
+  const recovery = session.captureDraft(
+    (row, draft) => ({ id: row.id, title: draft.title }),
+    scope.signal,
+  );
+  session.change({ title: "newer" });
+  assert.deepEqual(await recovery, { status: "draft", draft: { id: 0, title: "draft" } });
+  scope.abort();
+  assert.equal(await session.captureDraft(forbidden, scope.signal), undefined);
+});
+
+test("a recovery attached while the failure is mapped also sees the refusal", async () => {
+  const scope = new AbortController();
+  const { session, records } = setup(async () => {
+    throw new Error("failure");
+  });
+  let recovered: Promise<unknown> | undefined;
+  records.issuesOf = () => {
+    recovered = session.captureDraft((_, draft) => draft.title, scope.signal);
+    return [];
+  };
+  await session.open(0);
+  session.change({ title: "pending" });
+  assert.equal(await session.save(), false);
+  assert.ok(recovered);
+  assert.deepEqual(await Promise.race([recovered, Promise.resolve("still pending")]), {
+    status: "failed",
+    kind: "internal",
+    draft: "pending",
+  });
+});
+
+test("each recovery stays with its write when a listener immediately retries", async () => {
+  const scope = new AbortController();
+  const writes = [Promise.withResolvers<Entry>(), Promise.withResolvers<Entry>()];
+  let attempt = 0;
+  const { session } = setup(async () => writes[attempt++].promise);
+  await session.open(0);
+  session.change({ title: "edited" });
+  let retry: Promise<boolean> | undefined;
+  const off = session.subscribe(() => {
+    if (session.snapshot().failure && !retry) retry = session.save();
+  });
+  const saving = session.save();
+  const result = session.captureDraft((_, draft) => draft.title, scope.signal);
+  writes[0].reject(new Error("temporary"));
+  assert.equal(await saving, false);
+  assert.ok(retry);
+  const retried = session.captureDraft((_, draft) => draft.title, scope.signal);
+  writes[1].resolve(new Entry(0, "edited", 2));
+  assert.equal(await retry, true);
+  assert.deepEqual(await result, { status: "failed", kind: "internal", draft: "edited" });
+  assert.deepEqual(await retried, { status: "saved" });
+  off();
+});

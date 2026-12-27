@@ -10,7 +10,9 @@ import {
   type MobileModule,
   type ScreenVisit,
 } from "@sincpro/mobile/composer";
+import { StaleAggregate } from "@sincpro/mobile/exceptions";
 import {
+  type DraftRecovery,
   recordPoint,
   RecordSelection,
   recordsFromService,
@@ -494,3 +496,92 @@ test("native acknowledgement of our own dismissal preserves the selection", asyn
   });
   assert.equal(await composer.pick(scan, { mode: "qr" }), "chosen");
 });
+for (const outcome of ["saved", "failed", "logout"] as const) {
+  test("recovery after revocation waits for the original write: " + outcome, async () => {
+    const runtime = createRuntime(),
+      router = memoryRouter();
+    const edit = defineScreen<number>("customers.edit");
+    const composer = createMobileComposer({
+      runtime,
+      router,
+      modules: [{ id: "customers", enabled: (r) => r.get(online), screens: [edit.bind()] }],
+    });
+    const initial = { id: 0, name: "Original", version: 1, privateNote: "not for recovery" };
+    let current = initial,
+      reads = 0,
+      writes = 0;
+    const pending = Promise.withResolvers<typeof initial>();
+    const view = recordView(
+      "people.Customer",
+      recordsFromService<typeof initial, number, { name: string }>("people.Customer", {
+        key: (row) => row.id,
+        draft: (row) => ({ name: row.name }),
+        read: async () => {
+          reads++;
+          return current;
+        },
+        search: async () => {
+          throw new Error("unused");
+        },
+        write: async () => {
+          writes++;
+          current = await pending.promise;
+          return current;
+        },
+      }),
+    );
+    const backup = defineState<
+      DraftRecovery<{ id: number; version: number; name: string }> | undefined
+    >("customer.draft", () => undefined);
+    runtime.set(online, true);
+    const visit = composer.open(edit, 0);
+    const workspace = new RecordWorkspace(runtime.changes);
+    const session = await workspace.open(view, 0);
+    visit.signal.addEventListener("abort", () => workspace.dispose());
+    visit.props(edit).onRevoke(() =>
+      runtime.set(
+        backup,
+        session.captureDraft(
+          (row, draft) => ({ id: row.id, version: row.version, name: draft.name }),
+          runtime.signal,
+        ),
+      ),
+    );
+    session.change({ name: "Edited" });
+    const write = session.save();
+    runtime.set(online, false);
+    const recovery = runtime.get(backup)!;
+    assert.equal(workspace.reading(view, 0), undefined);
+    runtime.set(online, true);
+    const reopened = composer.open(edit, 0);
+    const next = new RecordWorkspace(runtime.changes);
+    const resume = recovery.then(async (result) => {
+      if (!result || reopened.signal.aborted) return undefined;
+      const editor = await next.open(view, 0);
+      return { result, row: editor.snapshot().record };
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(reads, 1);
+    if (outcome === "logout") {
+      runtime.dispose();
+      assert.equal(await resume, undefined);
+    }
+    if (outcome === "failed") pending.reject(new StaleAggregate("changed"));
+    else pending.resolve({ ...initial, name: "Edited", version: 2 });
+    assert.equal(await write, outcome !== "failed");
+    const restored = await resume;
+    if (outcome === "failed") {
+      assert.deepEqual(restored?.result, {
+        status: "failed",
+        kind: "conflict",
+        draft: { id: 0, version: 1, name: "Edited" },
+      });
+    } else if (outcome === "saved") {
+      assert.deepEqual(restored?.result, { status: "saved" });
+      assert.equal(restored?.row?.version, 2);
+    } else assert.equal(reads, 1);
+    assert.equal(writes, 1);
+    next.dispose();
+    runtime.dispose();
+  });
+}
