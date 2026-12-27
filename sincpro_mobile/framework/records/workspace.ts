@@ -57,6 +57,7 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
   private readonly invalid = new Set<Held>();
   private readonly presented = new Set<{ offers: readonly RecordOffer[] }>();
   private readonly expired = new WeakMap<object, Set<string>>();
+  private readonly retired = new WeakSet<RecordOffer>();
   private readonly observers = new Map<(change: Change) => void, string>();
   private stop?: () => void;
   private skip?: Editor;
@@ -95,7 +96,13 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
         for (const offer of offers) {
           if (!touches(change, offer.target)) continue;
           const id = targetId(offer.target);
-          if (this.editors.has(id)) continue;
+          this.retired.add(offer);
+          if (
+            this.skip &&
+            this.editors.get(id)?.session === this.skip &&
+            this.skip.snapshot().record === offer.subject
+          )
+            continue;
           const targets = this.expired.get(offer.subject) ?? new Set<string>();
           targets.add(id);
           this.expired.set(offer.subject, targets);
@@ -106,7 +113,7 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
       for (const notify of this.observers.keys()) notify(change);
     });
   }
-  /** List rows have no editor to invalidate. Track their original snapshots while visible. */
+  /** An offer may outlive its editor. Track the original row until a replacement arrives. */
   watchOffers(offers: readonly RecordOffer[]) {
     this.listen();
     const binding = { offers };
@@ -305,7 +312,8 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
       editor = held?.session.snapshot();
     return (
       !this.closed &&
-      !this.expired.get(offer.subject)?.has(id) &&
+      !this.retired.has(offer) &&
+      (!!held || !this.expired.get(offer.subject)?.has(id)) &&
       (!held || !this.invalid.has(held)) &&
       !state.leaving &&
       !state.pending &&

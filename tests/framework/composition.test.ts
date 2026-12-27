@@ -699,3 +699,43 @@ test("a throwing ChangeFeed subscriber cannot change the outcome of a save", asy
   off();
   w.dispose();
 });
+
+test("a matching change still expires list confirmation when its last reader unmounts", async () => {
+  const { view } = catalog("billing.Payment"),
+    w = new RecordWorkspace();
+  const unmount = w.mount(view, 0);
+  await tick();
+  const reader = w.reading(view, 0)!;
+  const row = reader.snapshot().record!;
+  const approve = recordAction(view, { id: "approve", label: "Approve", run: () => true });
+  const old = approve.offer(row)!;
+  const release = w.watchOffers([old]);
+  unmount();
+  w.announce("changed", [view.target(0)]);
+  await tick();
+  assert.equal(w.reading(view, 0), undefined);
+  assert.equal(await w.run(old), false);
+  assert.equal(w.available(approve.offer(row)!), false);
+  assert.equal(w.available(approve.offer({ ...row, version: 2 })!), true);
+  release();
+  w.dispose();
+});
+test("an editor that saves in place can still offer actions on its accepted snapshot", async () => {
+  const { view } = catalog("billing.Payment"),
+    w = new RecordWorkspace();
+  const editor = await w.open(view, 0);
+  view.records.write = async (row, draft) => {
+    row.name = draft.name;
+    row.version++;
+    return row;
+  };
+  const approve = recordAction(view, { id: "approve", label: "Approve", run: () => true });
+  const old = approve.offer(editor.snapshot().record!)!;
+  const release = w.watchOffers([old]);
+  editor.change({ name: "new" });
+  await editor.save();
+  assert.equal(w.available(old), false);
+  assert.equal(w.available(approve.offer(editor.snapshot().record!)!), true);
+  release();
+  w.dispose();
+});
