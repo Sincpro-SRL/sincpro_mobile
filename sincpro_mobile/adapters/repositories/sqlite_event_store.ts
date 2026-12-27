@@ -6,6 +6,7 @@ import type {
   StoredMessage,
   StoredState,
 } from "@sincpro/client-framework";
+import { loggerAdapter } from "@sincpro/client-framework";
 import {
   conditionsOf,
   type Criteria,
@@ -24,6 +25,18 @@ import { ECommonRepository } from "@sincpro/mobile/domain/repositories/catalog";
 import { DATABASE_TABLES } from "@sincpro/mobile/entrypoints/db/migrations";
 import { DBCursor } from "@sincpro/mobile/infrastructure/database";
 import { pagedQuery } from "@sincpro/mobile/infrastructure/database/paged_query";
+import { errorAttributes } from "@sincpro/mobile/infrastructure/logger";
+
+type RetryListener = (id: string, name: string) => void;
+
+/** Observers cannot interrupt the durable batch or prevent its drain. */
+async function notifyRetry(listener: RetryListener, id: string, name: string) {
+  try {
+    await listener(id, name);
+  } catch (error) {
+    loggerAdapter.error("Retry observer failed", { id, name, ...errorAttributes(error) });
+  }
+}
 
 type EventRow = {
   id: string;
@@ -144,6 +157,15 @@ export class SqliteEventStore implements MessageStore {
   readonly name = ECommonRepository.STORED_EVENTS;
   readonly table = DATABASE_TABLES.STORED_EVENTS;
   private classOf: (name: string) => object | undefined = () => undefined;
+
+  private readonly retries = new Set<RetryListener>();
+
+  onRetry(listener: RetryListener) {
+    this.retries.add(listener);
+    return () => {
+      this.retries.delete(listener);
+    };
+  }
 
   /** How a event's name is read as its class: its label on the screens. */
   useCatalog(classOf: (name: string) => object | undefined): void {
@@ -281,6 +303,9 @@ export class SqliteEventStore implements MessageStore {
         record.id,
       );
       moved += result.changes;
+      if (result.changes)
+        for (const listener of [...this.retries])
+          void notifyRetry(listener, record.id, record.name);
     }
     return moved;
   }

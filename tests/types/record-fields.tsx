@@ -1,5 +1,11 @@
 import type { BoundedContext } from "@sincpro/client-framework";
-import type { RecordSession } from "@sincpro/mobile/records";
+import { operation } from "@sincpro/client-framework";
+import {
+  localOperation,
+  recordAction,
+  type RecordSession,
+  type RecordView,
+} from "@sincpro/mobile/records";
 import { testContext } from "@sincpro/mobile/testing";
 import { RecordScreen, type RecordScreenProps } from "@sincpro/mobile/ui/records";
 
@@ -59,3 +65,21 @@ export const inferred = (
 declare const counterBoundedContext: BoundedContext<{ counter: number }>;
 // @ts-expect-error The supplied port must exist in the declared dependency interface.
 testContext(counterBoundedContext, { counetr: 1 });
+declare const view: RecordView<Customer, string, Draft>;
+recordAction(view, {
+  id: "mail",
+  label: "Enviar",
+  // @ts-expect-error An action sees a Customer, never a field from another entity.
+  run: (row) => row.invoiceId,
+});
+const approve = operation<{ id: string }, number>({
+  identity: "billing.Approve",
+  query: false,
+  entities: ["Payment"],
+  targets: { Payment: "id" },
+  role: "command",
+});
+// @ts-expect-error Service and contract must agree on the result.
+localOperation(approve, async (input) => input.id);
+// @ts-expect-error This view uses string keys.
+view.target(7);

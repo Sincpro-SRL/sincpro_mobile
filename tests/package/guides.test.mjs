@@ -14,6 +14,8 @@ test("a consumer receives the guides, runnable example and every local link from
   const guides = [
     "README.md",
     "docs/README.md",
+    "docs/composition.md",
+    "examples/collections/README.md",
     "docs/records.md",
     "docs/testing.md",
     "docs/agents.md",
@@ -22,6 +24,10 @@ test("a consumer receives the guides, runnable example and every local link from
   ];
   for (const path of [
     ...guides,
+    "examples/collections/Collections.tsx",
+    "examples/collections/model.ts",
+    "examples/collections/tsconfig.json",
+    "examples/collections/collections.test.ts",
     "examples/customers/customers.test.ts",
     "examples/customers/Customers.tsx",
     "examples/customers/tsconfig.json",
@@ -37,14 +43,14 @@ test("a consumer receives the guides, runnable example and every local link from
   }
 });
 
-test("every TypeScript snippet in the four guides type-checks beside the consumer example", async () => {
+test("every TypeScript snippet in the guides type-checks beside the consumer example", async () => {
   const ts = (await import("typescript")).default;
   const base = join(process.cwd(), "examples/customers");
   const config = ts.readConfigFile(join(base, "tsconfig.json"), ts.sys.readFile);
   const { options } = ts.parseJsonConfigFileContent(config.config, ts.sys, base);
   const host = ts.createCompilerHost(options);
   const snippets = new Map();
-  for (const name of ["records", "testing", "extensions", "agents"]) {
+  for (const name of ["composition", "records", "testing", "extensions", "agents"]) {
     const file = readFileSync(`docs/${name}.md`, "utf8");
     for (const [, source] of file.matchAll(/```ts\n([\s\S]+?)```/g)) {
       const path = join(base, `${name}-guide-${snippets.size}.ts`);

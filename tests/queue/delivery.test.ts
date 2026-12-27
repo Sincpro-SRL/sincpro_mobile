@@ -463,3 +463,137 @@ test("the network cron is an entrypoint: each tick executes the core's use case"
     commonBoundedContext.addDependency("network", network, { replaces: fake });
   }
 });
+
+test("a record follows its own SQLite message across remount and reconnection", async () => {
+  const { storedRecordDelivery } =
+    await import("@sincpro/mobile/entrypoints/ui/record_delivery");
+  eventDelivery.setOnline(false);
+  const event = newEvent(NetworkEvent, { value: "receipt" }),
+    envelope = envelopeOf(event);
+  await eventStore.add(storedMessageOf("event", event, envelope));
+  const first = storedRecordDelivery(NetworkEvent.eventName);
+  await first.track(envelope.id);
+  assert.equal(first.snapshot().status, "pending");
+  first.dispose();
+  const restored = storedRecordDelivery(NetworkEvent.eventName);
+  await restored.track(envelope.id);
+  assert.equal(restored.snapshot().status, "pending");
+  eventDelivery.setOnline(true);
+  await eventDelivery.drain();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(restored.snapshot().status, "delivered");
+  assert.equal(restored.snapshot().id, envelope.id);
+  assert.deepEqual(heard, ["test.network.v1.needed:receipt"]);
+  restored.dispose();
+});
+
+test("a rejected receipt is distinguishable from a conflict or a missing message", async () => {
+  const { storedRecordDelivery } =
+    await import("@sincpro/mobile/entrypoints/ui/record_delivery");
+  const { StaleAggregate } = await import("@sincpro/mobile/exceptions");
+  const receipt = storedRecordDelivery(NetworkEvent.eventName);
+  for (const [failure, expected] of [
+    [new DomainValidationError("invalid"), "rejected"],
+    [new StaleAggregate("old"), "conflict"],
+  ] as const) {
+    failures.push(failure);
+    const event = newEvent(NetworkEvent, { value: expected }),
+      envelope = envelopeOf(event);
+    await eventStore.add(storedMessageOf("event", event, envelope));
+    await eventDelivery.drain();
+    await receipt.track(envelope.id);
+    assert.equal(receipt.snapshot().status, expected);
+  }
+  await receipt.track("absent");
+  assert.equal(receipt.snapshot().status, "unknown");
+  receipt.dispose();
+});
+
+test("a retry while offline resets only its own mounted receipt until delivery", async () => {
+  const { storedRecordDelivery } =
+    await import("@sincpro/mobile/entrypoints/ui/record_delivery");
+  const rejected = storedRecordDelivery(NetworkEvent.eventName);
+  const event = newEvent(NetworkEvent, { value: "retry-me" }),
+    envelope = envelopeOf(event);
+  failures.push(new DomainValidationError("invalid"));
+  await eventStore.add(storedMessageOf("event", event, envelope));
+  await eventDelivery.drain();
+  await rejected.track(envelope.id);
+  assert.equal(rejected.snapshot().status, "rejected");
+  eventDelivery.setOnline(false);
+  assert.equal(await eventStore.retry([envelope.id]), 1);
+  assert.equal(rejected.snapshot().status, "pending");
+  eventDelivery.setOnline(true);
+  await eventDelivery.drain();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(rejected.snapshot().status, "delivered");
+  rejected.dispose();
+});
+
+test("a failing receipt observer cannot interrupt retry or skip other observers", async () => {
+  const ids: string[] = [];
+  for (const value of ["one", "two"]) {
+    const event = newEvent(NetworkEvent, { value }),
+      envelope = envelopeOf(event);
+    ids.push(envelope.id);
+    failures.push(new DomainValidationError("invalid"));
+    await eventStore.add(storedMessageOf("event", event, envelope));
+  }
+  await eventDelivery.drain();
+  const seen: string[] = [];
+  const first = eventStore.onRetry(() => {
+    throw new Error("broken observer");
+  });
+  const second = eventStore.onRetry((id) => seen.push(id));
+  try {
+    assert.equal(await eventStore.retry(ids), 2);
+    assert.deepEqual(new Set(seen), new Set(ids));
+    assert.equal(await eventStore.retry(ids), 0);
+    assert.equal(seen.length, 2);
+    await eventDelivery.drain();
+    assert.equal((await inState("delivered")).length, 2);
+  } finally {
+    first();
+    second();
+  }
+});
+
+test("a broken mounted receipt cannot prevent network detection or another receipt from updating", async () => {
+  const { storedRecordDelivery } =
+    await import("@sincpro/mobile/entrypoints/ui/record_delivery");
+  const event = newEvent(NetworkEvent, { value: "no-internet" }),
+    envelope = envelopeOf(event);
+  const first = storedRecordDelivery(NetworkEvent.eventName),
+    second = storedRecordDelivery(NetworkEvent.eventName);
+  await first.track(envelope.id);
+  await second.track(envelope.id);
+  const off = first.subscribe(() => {
+    throw new Error("observer failed");
+  });
+  try {
+    failures.push(new DomainNetworkError("fetch failed"));
+    await eventStore.add(storedMessageOf("event", event, envelope));
+    await eventDelivery.drain();
+    assert.equal(eventDelivery.isOnline(), false);
+    assert.equal(second.snapshot().status, "pending");
+  } finally {
+    off();
+    first.dispose();
+    second.dispose();
+    eventDelivery.setOnline(true);
+    await eventDelivery.drain();
+  }
+});
+
+test("a connectivity signal without an envelope does not settle an unrelated receipt", async () => {
+  const { storedRecordDelivery } =
+    await import("@sincpro/mobile/entrypoints/ui/record_delivery");
+  const receipt = storedRecordDelivery(InternetIsDownEvent.eventName);
+  await receipt.track("not-yet-stored");
+  try {
+    UIEventBus.emit(InternetIsDownEvent.eventName);
+    assert.equal(receipt.snapshot().status, "unknown");
+  } finally {
+    receipt.dispose();
+  }
+});

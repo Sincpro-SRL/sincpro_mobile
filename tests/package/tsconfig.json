@@ -3,6 +3,8 @@
   "include": [
     "../../examples/customers/**/*.ts",
     "../../examples/customers/**/*.tsx",
+    "../../examples/collections/**/*.ts",
+    "../../examples/collections/**/*.tsx",
     "../types/record-fields.tsx"
   ]
 }

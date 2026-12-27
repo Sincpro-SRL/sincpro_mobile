@@ -25,6 +25,8 @@
     "tests/types/**/*.tsx",
     "examples/customers/**/*.ts",
     "examples/customers/**/*.tsx",
+    "examples/collections/**/*.ts",
+    "examples/collections/**/*.tsx",
     "nativewind-env.d.ts"
   ],
   "exclude": ["node_modules", "lib"],

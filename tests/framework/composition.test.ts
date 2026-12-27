@@ -1,0 +1,814 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  allMatching,
+  BoundedContext,
+  changeFeed,
+  chosen,
+  Command,
+  Feature,
+  SelectionTooLarge,
+  toggled,
+} from "@sincpro/client-framework";
+import { type Criteria, fromRows, type Page, resource } from "@sincpro/criteria";
+import { StaleAggregate } from "@sincpro/mobile/exceptions";
+import {
+  actionMenu,
+  defineRecords,
+  recordAction,
+  recordPoint,
+  recordView,
+  RecordWorkspace,
+  selectionKeys,
+} from "@sincpro/mobile/records";
+
+type Row = { id: number; name: string; version: number };
+class Read extends Command<Row> {
+  constructor(readonly id: number) {
+    super();
+  }
+}
+class Save extends Command<Row> {
+  constructor(readonly row: Row) {
+    super();
+  }
+}
+class Search extends Command<Page<Row>> {
+  constructor(readonly asked: Criteria<Row>) {
+    super();
+  }
+}
+function catalog(entity: string) {
+  const bus = new BoundedContext(entity);
+  const calls = { reads: 0, writes: 0 };
+  const rows = new Map([0, 1, 2].map((id) => [id, { id, name: entity, version: 1 }]));
+  bus.feature(Read)(
+    class GetRow extends Feature<Read, Row> {
+      async execute({ id }: Read) {
+        calls.reads++;
+        return rows.get(id)!;
+      }
+    },
+  );
+  bus.feature(Save)(
+    class SaveRow extends Feature<Save, Row> {
+      async execute({ row }: Save) {
+        calls.writes++;
+        if (rows.get(row.id)?.version !== row.version) throw new StaleAggregate("changed");
+        const saved = { ...row, version: row.version + 1 };
+        rows.set(row.id, saved);
+        return saved;
+      }
+    },
+  );
+  bus.feature(Search)(
+    class Find extends Feature<Search, Page<Row>> {
+      async execute({ asked }: Search) {
+        return resource(fromRows([...rows.values()], { identity: "id" })).page(asked);
+      }
+    },
+  );
+  const records = defineRecords<Row, number, { name: string }>({
+    bus,
+    key: (r) => r.id,
+    get: (id) => new Read(id),
+    search: (q) => new Search(q),
+    draft: (r) => ({ name: r.name }),
+    save: (r, d) => new Save({ ...r, ...d }),
+    validate: (d) => (d.name ? [] : [{ id: "name", label: "Name", message: "Required" }]),
+  });
+  return { view: recordView(entity, records), calls, rows };
+}
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+test("one session per typed target, every editor participates in a single exit", async () => {
+  const a = catalog("members.Member"),
+    b = catalog("access.Account"),
+    screen = new RecordWorkspace();
+  const [member, again, account] = await Promise.all([
+    screen.open(a.view, 0),
+    screen.open(a.view, 0),
+    screen.open(b.view, 0),
+  ]);
+  assert.equal(member, again);
+  assert.equal(a.calls.reads, 1);
+  account.change({ name: "" });
+  let left = 0;
+  const leave = () => {
+    left++;
+  };
+  assert.equal(await screen.request(leave), false);
+  assert.equal(await screen.resolve("save"), false);
+  assert.equal(left, 0);
+  assert.equal(account.snapshot().dirty, true);
+  account.change({ name: "new" });
+  member.change({ name: "member" });
+  await screen.request(leave);
+  screen.cancel();
+  assert.equal(left, 0);
+  await screen.request(leave);
+  await screen.resolve("save");
+  assert.equal(left, 0);
+  await screen.resolve("discard");
+  assert.equal(left, 1);
+  assert.equal(a.calls.writes + b.calls.writes, 1);
+  assert.equal(await screen.resolve("save"), false);
+  screen.dispose();
+});
+test("changes are scoped, coalesced and never overwrite edits, including on return", async () => {
+  const a = catalog("members.Member"),
+    feed = changeFeed(),
+    screen = new RecordWorkspace(feed),
+    other = new RecordWorkspace(feed);
+  const one = await screen.open(a.view, 0),
+    two = await other.open(a.view, 0),
+    elsewhere = await other.open(a.view, 1);
+  two.change({ name: "mine" });
+  one.change({ name: "new" });
+  await one.save();
+  await tick();
+  assert.equal(two.snapshot().draft?.name, "mine");
+  assert.equal(two.snapshot().stale, true);
+  assert.equal(elsewhere.snapshot().stale, false);
+  assert.equal(a.calls.reads, 3);
+  two.discard();
+  await tick();
+  assert.equal(two.snapshot().record?.name, "new");
+  screen.dispose();
+  other.announce("sync", [a.view.target(1)]);
+  other.announce("sync", [a.view.target(1)]);
+  await tick();
+  assert.equal(a.calls.reads, 5);
+  other.dispose();
+});
+test("actions use the bound command bus, respect primary ownership and reject stale targets", async () => {
+  const a = catalog("billing.Payment"),
+    b = catalog("access.Account"),
+    w = new RecordWorkspace();
+  const one = await w.open(a.view, 0),
+    two = await w.open(b.view, 0);
+  const pay = recordAction(a.view, {
+    id: "approve",
+    label: "Approve",
+    primary: true,
+    requiresNetwork: true,
+    command: (r) => new Save(r),
+  });
+  const reset = recordAction(b.view, {
+    id: "reset",
+    label: "Reset",
+    danger: true,
+    primary: true,
+    run: async () => true,
+  });
+  const yes = pay.offer(one.snapshot().record!)!,
+    no = reset.offer(two.snapshot().record!)!;
+  assert.equal(actionMenu([no, yes], yes.target).primary, yes);
+  assert.equal(actionMenu([no]).primary, undefined);
+  w.setOnline(false);
+  assert.equal(await w.run(yes), false);
+  w.setOnline(true);
+  assert.deepEqual(await Promise.all([w.run(yes), w.run(yes)]), [true, false]);
+  await tick();
+  assert.equal(a.calls.writes, 1);
+  assert.equal(one.snapshot().record?.version, 2);
+  assert.equal(b.calls.reads, 1);
+  assert.equal(await w.run(yes), false);
+  w.dispose();
+});
+test("typed contributions keep stable order with optional contexts and reject duplicates", () => {
+  const point = recordPoint<{ title: string }>("order");
+  const price = point.add({ id: "price", title: "Amount", after: "items" }),
+    lines = point.add({ id: "items", title: "Lines" });
+  assert.deepEqual(
+    point.collect([price, lines]).map((p) => p.title),
+    ["Lines", "Amount"],
+  );
+  assert.deepEqual(point.collect([price]), [price.piece]);
+  assert.throws(() => point.collect([price, price]), /Duplicate/);
+});
+test("filtered selection honours exclusions and refuses partial batches", async () => {
+  const source = resource(
+    fromRows([{ id: "a" }, { id: "b" }, { id: "c" }], { identity: "id" }),
+  );
+  const opts = {
+    source,
+    key: (row: { id: string }) => row.id,
+    identity: "id" as const,
+    limit: 2,
+  };
+  assert.deepEqual(await selectionKeys(chosen(["a", "c"]), opts), ["a", "c"]);
+  assert.deepEqual(
+    new Set(await selectionKeys(toggled(allMatching(undefined, 3), "b"), opts)),
+    new Set(["a", "c"]),
+  );
+  await assert.rejects(selectionKeys(allMatching(undefined), opts), SelectionTooLarge);
+});
+test("a local receipt is not a cloud confirmation, stale replies do not leak into another user", async () => {
+  const { RecordDelivery } = await import("@sincpro/mobile/records");
+  const late = Promise.withResolvers<"delivered">();
+  const delivery = new RecordDelivery({
+    read: async (id) => (id === "old" ? late.promise : "pending"),
+  });
+  await delivery.track(undefined);
+  assert.equal(delivery.snapshot().status, "local");
+  const first = delivery.track("old");
+  await delivery.track("new");
+  late.resolve("delivered");
+  await first;
+  assert.equal(delivery.snapshot().status, "pending");
+  delivery.dispose();
+  assert.equal(delivery.snapshot().id, undefined);
+});
+test("related resources invalidate even without an editor; a failed command does not broadcast", async () => {
+  const { view } = catalog("sales.Order"),
+    w = new RecordWorkspace();
+  let count = 0;
+  const off = w.watch(view.entity, () => count++);
+  w.refresh();
+  await tick();
+  assert.equal(count, 1);
+  const bad = recordAction(view, {
+    id: "refuse",
+    label: "Refuse",
+    run: () => {
+      throw new StaleAggregate("changed");
+    },
+    affects: (r) => [view.target(r.id)],
+  });
+  assert.equal(await w.run(bad.offer({ id: 1, name: "stale", version: 1 })!), false);
+  await tick();
+  assert.equal(w.snapshot().problem?.failure.kind, "conflict");
+  assert.equal(count, 1);
+  off();
+  w.dispose();
+});
+test("a service supplies the same paged list and versioned session, including cancellation", async () => {
+  const { recordsFromService } = await import("@sincpro/mobile/records");
+  const row = { id: 0, name: "first", version: 3 };
+  const records = recordsFromService<Row, number, { name: string }>("users", {
+    key: (r) => r.id,
+    draft: (r) => ({ name: r.name }),
+    read: async (id, signal) => {
+      signal?.throwIfAborted();
+      return { ...row, id };
+    },
+    search: async (q, signal) =>
+      resource(fromRows([row], { identity: "id" })).page(q, signal),
+    write: async (original, patch) => ({
+      ...original,
+      ...patch,
+      version: original.version + 1,
+    }),
+  });
+  assert.deepEqual((await records.list().page({})).rows, [row]);
+  const w = new RecordWorkspace(),
+    editor = await w.open(recordView("users.User", records), 0);
+  editor.change({ name: "saved" });
+  await editor.save();
+  assert.equal(editor.snapshot().record?.version, 4);
+  await assert.rejects(records.read(0, AbortSignal.abort()));
+  w.dispose();
+});
+test("the guard serializes async exits and stops a stale offer after a refresh failure", async () => {
+  const a = catalog("orders.Order"),
+    w = new RecordWorkspace(),
+    session = await w.open(a.view, 0);
+  const go = Promise.withResolvers<void>();
+  const first = w.request(() => go.promise);
+  assert.equal(await w.request(() => {}), false);
+  go.resolve();
+  assert.equal(await first, true);
+  const approve = recordAction(a.view, {
+    id: "approve",
+    label: "Approve",
+    run: () => true,
+  }).offer(session.snapshot().record!)!;
+  a.rows.delete(0);
+  await session.invalidate();
+  assert.equal(w.available(approve), false);
+  w.dispose();
+});
+test("folding releases clean readers but keeps the dirty one until the exit decision", async () => {
+  const { view, calls } = catalog("people.Member"),
+    w = new RecordWorkspace();
+  const first = w.mount(view, 0),
+    second = w.mount(view, 0);
+  await tick();
+  first();
+  await tick();
+  assert.equal(calls.reads, 1);
+  const reader = w.reading(view, 0)!;
+  reader.change({ name: "keep" });
+  second();
+  await tick();
+  assert.equal(w.reading(view, 0), reader);
+  const third = w.mount(view, 0);
+  await tick();
+  assert.equal(reader.snapshot().draft?.name, "keep");
+  reader.discard();
+  third();
+  await tick();
+  assert.equal(w.reading(view, 0), undefined);
+  w.dispose();
+});
+test("selection cancels even for explicit keys, guards a dropped filter and refuses duplicates", async () => {
+  const rows = [{ id: "1" }, { id: "2" }],
+    opts = { key: (r: { id: string }) => r.id, identity: "id" as const, limit: 100 };
+  const source = resource(fromRows(rows, { identity: "id" })),
+    page = await source.page({});
+  await assert.rejects(
+    selectionKeys(chosen(["1"]), { ...opts, source, signal: AbortSignal.abort() }),
+    { name: "AbortError" },
+  );
+  await assert.rejects(
+    selectionKeys(allMatching(undefined), {
+      ...opts,
+      source: resource(async () => ({ ...page, rows: [rows[0], rows[0]] })),
+    }),
+    /Duplicate/,
+  );
+  await assert.rejects(
+    selectionKeys(allMatching(undefined), {
+      ...opts,
+      source: resource(async () => ({
+        ...page,
+        dropped: [{ field: "id", reason: "unknown_field" as const }],
+      })),
+    }),
+    /filter/,
+  );
+});
+test("queue events win over a late read, unsubscribe on user switch and recovery is explicit", async () => {
+  const { RecordDelivery } = await import("@sincpro/mobile/records");
+  const late = Promise.withResolvers<"pending">();
+  let off = 0;
+  const d = new RecordDelivery({
+    read: async (id) => {
+      if (id === "other") throw new Error("io");
+      return late.promise;
+    },
+    follow(id, receive) {
+      if (id === "a") receive("conflict");
+      return () => {
+        off++;
+      };
+    },
+  });
+  const active = d.track("a");
+  late.resolve("pending");
+  await active;
+  assert.equal(d.snapshot().status, "conflict");
+  await d.track("other");
+  assert.equal(off, 1);
+  assert.equal(d.snapshot().status, "unknown");
+  assert.ok(d.snapshot().error);
+  d.dispose();
+  assert.equal(off, 2);
+});
+
+test("observers see the action enabled again after saving from the shared review sheet", async () => {
+  const { view } = catalog("members.Member"),
+    w = new RecordWorkspace();
+  const reader = await w.open(view, 0);
+  const edit = recordAction(view, { id: "edit", label: "Edit", run: () => true });
+  let enabled = false;
+  w.subscribe(() =>
+    queueMicrotask(() => {
+      enabled = w.available(edit.offer(reader.snapshot().record!)!);
+    }),
+  );
+  reader.change({ name: "Ana" });
+  await w.request(() => {});
+  await w.resolve("save");
+  assert.equal(enabled, true);
+  w.dispose();
+});
+
+test("reciprocal placement declarations agree while precedence cycles fail", () => {
+  const point = recordPoint<{ title: string }>("items");
+  const a = point.add({ id: "a", before: "b", title: "A" });
+  const b = point.add({ id: "b", after: "a", title: "B" });
+  assert.deepEqual(
+    point.collect([b, a]).map((p) => p.id),
+    ["a", "b"],
+  );
+  assert.throws(
+    () => point.collect([a, point.add({ id: "b", before: "a", title: "B" })]),
+    /Circular/,
+  );
+});
+test("disposing from a synchronous receipt notification releases the pending registration", async () => {
+  const { RecordDelivery } = await import("@sincpro/mobile/records");
+  let off = 0,
+    reads = 0;
+  const d = new RecordDelivery({
+    read: async () => {
+      reads++;
+      return "pending";
+    },
+    follow(_, receive) {
+      receive("rejected");
+      return () => {
+        off++;
+      };
+    },
+  });
+  d.subscribe(() => {
+    if (d.snapshot().status === "rejected") d.dispose();
+  });
+  await d.track("first");
+  assert.equal(off, 1);
+  assert.equal(reads, 0);
+  assert.equal(d.snapshot().status, "local");
+});
+test("a pre-save refresh cannot replace an entity updated in place", async () => {
+  const { view } = catalog("users.Member"),
+    w = new RecordWorkspace();
+  const editor = await w.open(view, 0);
+  const late = Promise.withResolvers<Row>();
+  view.records.read = () => late.promise;
+  view.records.write = async (row, draft) => {
+    row.name = draft.name;
+    row.version++;
+    return row;
+  };
+  const refreshing = editor.invalidate();
+  editor.change({ name: "new" });
+  assert.equal(await editor.save(), true);
+  late.resolve({ id: 0, name: "old", version: 1 });
+  await refreshing;
+  assert.equal(editor.snapshot().record?.version, 2);
+  w.dispose();
+});
+test("a change during a pending save is reconciled before allowing another action", async () => {
+  const { view, rows } = catalog("users.Member"),
+    w = new RecordWorkspace();
+  const editor = await w.open(view, 0);
+  const delayed = Promise.withResolvers<Row>();
+  view.records.write = () => delayed.promise;
+  editor.change({ name: "second" });
+  const saving = editor.save();
+  rows.set(0, { id: 0, name: "third", version: 3 });
+  await editor.invalidate();
+  delayed.resolve({ id: 0, name: "second", version: 2 });
+  await saving;
+  await tick();
+  assert.equal(editor.snapshot().record?.version, 3);
+  assert.equal(editor.snapshot().stale, false);
+  w.dispose();
+});
+test("the initiating screen can unmount while another still needs the commit", async () => {
+  const { view } = catalog("billing.Payment"),
+    feed = changeFeed(),
+    reader = new RecordWorkspace(feed);
+  let count = 0;
+  reader.watch(view.entity, () => count++);
+  const first = new RecordWorkspace(feed),
+    editor = await first.open(view, 0);
+  const delayed = Promise.withResolvers<Row>();
+  view.records.write = () => delayed.promise;
+  editor.change({ name: "second" });
+  const saving = editor.save();
+  first.dispose();
+  delayed.resolve({ id: 0, name: "second", version: 2 });
+  await saving;
+  await tick();
+  assert.equal(count, 1);
+  const second = new RecordWorkspace(feed),
+    finish = Promise.withResolvers<void>();
+  const action = recordAction(view, {
+    id: "post",
+    label: "Post",
+    run: () => finish.promise,
+    affects: (r) => [view.target(r.id)],
+  });
+  const running = second.run(action.offer({ id: 0, name: "second", version: 2 })!);
+  second.dispose();
+  finish.resolve();
+  await running;
+  await tick();
+  assert.equal(count, 2);
+  reader.dispose();
+});
+test("a confirmation cannot authorize a replacement callback or different terms", async () => {
+  const { sameOffer } = await import("@sincpro/mobile/records");
+  const { view } = catalog("payments.Payment");
+  const row = { id: 0, name: "April", version: 1 };
+  const spec = {
+    id: "approve",
+    label: "Approve",
+    confirm: (r: Row) => r.name,
+    run: () => true,
+  };
+  const action = recordAction(view, spec),
+    offered = action.offer(row)!;
+  assert.equal(sameOffer(offered, action.offer(row)!), true);
+  assert.equal(
+    sameOffer(offered, recordAction(view, { ...spec, run: () => false }).offer(row)!),
+    false,
+  );
+  row.name = "July";
+  assert.equal(offered.current(), false);
+  assert.equal(sameOffer(offered, action.offer(row)!), false);
+});
+
+test("an action can use a different bounded context from the editor", async () => {
+  const read = catalog("payments.Payment"),
+    write = catalog("billing.Actions");
+  const screen = new RecordWorkspace(),
+    editor = await screen.open(read.view, 0);
+  const action = recordAction(read.view, {
+    id: "post",
+    label: "Post",
+    bus: write.view.records.bus,
+    command: (r) => new Save(r),
+  });
+  assert.equal(await screen.run(action.offer(editor.snapshot().record!)!), true);
+  assert.equal(write.calls.writes, 1);
+  assert.equal(read.calls.writes, 0);
+  screen.dispose();
+});
+
+test("discard after a refused save reconciles the refresh it interrupted", async () => {
+  const { view } = catalog("people.Member"),
+    w = new RecordWorkspace();
+  const editor = await w.open(view, 0);
+  const late = Promise.withResolvers<Row>();
+  let reads = 0;
+  view.records.read = async () =>
+    ++reads === 1 ? late.promise : { id: 0, name: "current", version: 3 };
+  view.records.write = async () => {
+    throw new StaleAggregate("outdated");
+  };
+  const pending = editor.invalidate();
+  editor.change({ name: "draft" });
+  assert.equal(await editor.save(), false);
+  late.resolve({ id: 0, name: "outdated", version: 2 });
+  await pending;
+  assert.equal(editor.snapshot().stale, true);
+  assert.equal(editor.snapshot().draft?.name, "draft");
+  editor.discard();
+  await tick();
+  assert.equal(editor.snapshot().record?.version, 3);
+  assert.equal(reads, 2);
+  assert.equal(editor.snapshot().stale, false);
+  w.dispose();
+});
+
+test("a change blocks the old offer immediately and throughout the background read", async () => {
+  const { view } = catalog("people.Member"),
+    w = new RecordWorkspace();
+  const reader = await w.open(view, 0),
+    late = Promise.withResolvers<Row>();
+  const offer = recordAction(view, {
+    id: "approve",
+    label: "Approve",
+    run: () => true,
+  }).offer(reader.snapshot().record!)!;
+  view.records.read = () => late.promise;
+  w.announce("edit", [view.target(0)]);
+  assert.equal(w.available(offer), false);
+  await tick();
+  assert.equal(await w.run(offer), false);
+  late.resolve({ id: 0, name: "fresh", version: 2 });
+  await tick();
+  assert.equal(w.available(offer), false);
+  assert.equal(reader.snapshot().record?.version, 2);
+  w.dispose();
+});
+test("a notification during discard and reload must survive the older read", async () => {
+  const { view } = catalog("people.Member"),
+    w = new RecordWorkspace();
+  const reader = await w.open(view, 0),
+    late = Promise.withResolvers<Row>();
+  let reads = 0;
+  view.records.read = async () =>
+    ++reads === 1 ? late.promise : { id: 0, name: "latest", version: 3 };
+  reader.change({ name: "mine" });
+  await reader.reload();
+  const reloading = reader.resolve("discard");
+  await reader.invalidate();
+  late.resolve({ id: 0, name: "superseded", version: 2 });
+  await reloading;
+  await tick();
+  assert.equal(reader.snapshot().record?.version, 3);
+  assert.equal(reader.snapshot().stale, false);
+  assert.equal(reads, 2);
+  w.dispose();
+});
+
+test("a deferred refresh retries a failed clean reload once and keeps a failed dirty reload intact", async () => {
+  for (const dirty of [false, true]) {
+    const { view } = catalog("people.Member"),
+      w = new RecordWorkspace();
+    const reader = await w.open(view, 0),
+      late = Promise.withResolvers<Row>();
+    let reads = 0;
+    view.records.read = async () =>
+      ++reads === 1 ? late.promise : { id: 0, name: "new", version: 2 };
+    if (dirty) {
+      reader.change({ name: "keep" });
+      await reader.reload();
+    }
+    const loading = dirty ? reader.resolve("discard") : reader.reload();
+    await reader.invalidate();
+    await reader.invalidate();
+    late.reject(new Error("timeout"));
+    await loading;
+    await tick();
+    assert.equal(reader.snapshot().status, "ready");
+    assert.equal(reader.snapshot().draft?.name, dirty ? "keep" : "new");
+    assert.equal(reader.snapshot().dirty, dirty);
+    assert.equal(reads, dirty ? 1 : 2);
+    w.dispose();
+  }
+});
+test("editing back to baseline replays a deferred invalidation even if a prior read is outstanding", async () => {
+  for (const pending of [true, false]) {
+    const { view } = catalog("people.Member"),
+      w = new RecordWorkspace();
+    const reader = await w.open(view, 0),
+      late = Promise.withResolvers<Row>();
+    let reads = 0;
+    view.records.read = async () =>
+      pending && ++reads === 1 ? late.promise : { id: 0, name: "latest", version: 3 };
+    const old = pending ? reader.invalidate() : undefined;
+    reader.change({ name: "draft" });
+    await reader.invalidate();
+    reader.change({ name: "people.Member" });
+    late.resolve({ id: 0, name: "old", version: 2 });
+    await old;
+    await tick();
+    assert.equal(reader.snapshot().record?.version, 3);
+    assert.equal(reader.snapshot().stale, false);
+    w.dispose();
+  }
+});
+
+test("a list confirmation expires on a matching notice before the replacement page arrives", async () => {
+  const { view } = catalog("billing.Payment"),
+    feed = changeFeed(),
+    w = new RecordWorkspace(feed);
+  let writes = 0;
+  const approve = recordAction(view, {
+    id: "approve",
+    label: "Approve",
+    confirm: (r) => r.name,
+    run: () => {
+      writes++;
+    },
+  });
+  const row = { id: 0, name: "old", version: 1 },
+    old = approve.offer(row)!,
+    other = approve.offer({ ...row, id: 1 })!;
+  const release = w.watchOffers([old, other]);
+  feed.announce({
+    operation: "paid",
+    entities: [view.entity],
+    keys: { [view.entity]: ["0"] },
+  });
+  assert.equal(await w.run(old), false);
+  assert.equal(writes, 0);
+  assert.equal(w.available(other), true);
+  release();
+  const fresh = approve.offer({ ...row, version: 2, name: "new" })!;
+  const off = w.watchOffers([fresh]);
+  assert.equal(w.available(approve.offer(row)!), false);
+  assert.equal(await w.run(fresh), true);
+  assert.equal(writes, 1);
+  feed.announce({ operation: "all", entities: [view.entity], keys: {} });
+  assert.equal(w.available(fresh), false);
+  off();
+  w.dispose();
+});
+test("a throwing ChangeFeed subscriber cannot change the outcome of a save", async () => {
+  const { view } = catalog("people.Member"),
+    feed = changeFeed(),
+    w = new RecordWorkspace(feed);
+  const off = feed.follow(() => {
+    throw new Error("view failed");
+  });
+  const reader = await w.open(view, 0);
+  let accepted = 0;
+  reader.change({ name: "saved" });
+  assert.equal(await reader.save(() => accepted++), true);
+  assert.equal(accepted, 1);
+  assert.equal(reader.snapshot().dirty, false);
+  off();
+  w.dispose();
+});
+
+test("a matching change still expires list confirmation when its last reader unmounts", async () => {
+  const { view } = catalog("billing.Payment"),
+    w = new RecordWorkspace();
+  const unmount = w.mount(view, 0);
+  await tick();
+  const reader = w.reading(view, 0)!;
+  const row = reader.snapshot().record!;
+  const approve = recordAction(view, { id: "approve", label: "Approve", run: () => true });
+  const old = approve.offer(row)!;
+  const release = w.watchOffers([old]);
+  unmount();
+  w.announce("changed", [view.target(0)]);
+  await tick();
+  assert.equal(w.reading(view, 0), undefined);
+  assert.equal(await w.run(old), false);
+  assert.equal(w.available(approve.offer(row)!), false);
+  assert.equal(w.available(approve.offer({ ...row, version: 2 })!), true);
+  release();
+  w.dispose();
+});
+test("an editor that saves in place can still offer actions on its accepted snapshot", async () => {
+  const { view } = catalog("billing.Payment"),
+    w = new RecordWorkspace();
+  const editor = await w.open(view, 0);
+  view.records.write = async (row, draft) => {
+    row.name = draft.name;
+    row.version++;
+    return row;
+  };
+  const approve = recordAction(view, { id: "approve", label: "Approve", run: () => true });
+  const old = approve.offer(editor.snapshot().record!)!;
+  const release = w.watchOffers([old]);
+  editor.change({ name: "new" });
+  await editor.save();
+  assert.equal(w.available(old), false);
+  assert.equal(w.available(approve.offer(editor.snapshot().record!)!), true);
+  release();
+  w.dispose();
+});
+
+test("an unchanged rerender preserves consent until the next write, including in-place saves", async () => {
+  const { view } = catalog("people.Member"),
+    w = new RecordWorkspace();
+  const editor = await w.open(view, 0),
+    row = editor.snapshot().record!;
+  const action = recordAction(view, {
+    id: "approve",
+    label: "Approve",
+    confirm: () => "Approved?",
+    run: () => true,
+  });
+  const original = action.offer(row)!,
+    replacement = action.offer(row)!;
+  const release = w.watchOffers([original]);
+  release();
+  const stop = w.watchOffers([replacement]);
+  await tick();
+  assert.equal(w.available(original), true);
+  let enabled = false;
+  const off = w.subscribe(() => {
+    enabled = w.available(replacement);
+  });
+  view.records.write = async (row, draft) => {
+    row.name = draft.name;
+    row.version++;
+    return row;
+  };
+  editor.change({ name: "new" });
+  await editor.save();
+  assert.equal(enabled, false);
+  assert.equal(await w.run(original), false);
+  assert.equal(w.available(action.offer(row)!), true);
+  off();
+  stop();
+  w.dispose();
+});
+test("resume invalidates list-only confirmations before the page reloads", async () => {
+  const { view } = catalog("billing.Payment"),
+    w = new RecordWorkspace();
+  const row = { id: 0, name: "old", version: 1 };
+  const action = recordAction(view, { id: "approve", label: "Approve", run: () => true });
+  const offer = action.offer(row)!;
+  const stop = w.watchOffers([offer]);
+  w.refresh();
+  assert.equal(await w.run(offer), false);
+  assert.equal(w.available(action.offer(row)!), false);
+  assert.equal(w.available(action.offer({ ...row, version: 2 })!), true);
+  stop();
+  w.dispose();
+});
+test("an old conflict does not invalidate an editor that opened during the action", async () => {
+  const { view } = catalog("billing.Payment"),
+    w = new RecordWorkspace();
+  const unmount = w.mount(view, 0);
+  await tick();
+  const deferred = Promise.withResolvers<void>();
+  const action = recordAction(view, {
+    id: "approve",
+    label: "Approve",
+    run: () => deferred.promise,
+  });
+  const run = w.run(action.offer(w.reading(view, 0)!.snapshot().record!)!);
+  unmount();
+  await tick();
+  const next = await w.open(view, 0);
+  next.change({ name: "keep" });
+  deferred.reject(new StaleAggregate("old"));
+  assert.equal(await run, false);
+  assert.equal(next.snapshot().stale, false);
+  assert.equal(next.snapshot().draft?.name, "keep");
+  w.dispose();
+});
