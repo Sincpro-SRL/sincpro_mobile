@@ -739,3 +739,76 @@ test("an editor that saves in place can still offer actions on its accepted snap
   release();
   w.dispose();
 });
+
+test("an unchanged rerender preserves consent until the next write, including in-place saves", async () => {
+  const { view } = catalog("people.Member"),
+    w = new RecordWorkspace();
+  const editor = await w.open(view, 0),
+    row = editor.snapshot().record!;
+  const action = recordAction(view, {
+    id: "approve",
+    label: "Approve",
+    confirm: () => "Approved?",
+    run: () => true,
+  });
+  const original = action.offer(row)!,
+    replacement = action.offer(row)!;
+  const release = w.watchOffers([original]);
+  release();
+  const stop = w.watchOffers([replacement]);
+  await tick();
+  assert.equal(w.available(original), true);
+  let enabled = false;
+  const off = w.subscribe(() => {
+    enabled = w.available(replacement);
+  });
+  view.records.write = async (row, draft) => {
+    row.name = draft.name;
+    row.version++;
+    return row;
+  };
+  editor.change({ name: "new" });
+  await editor.save();
+  assert.equal(enabled, false);
+  assert.equal(await w.run(original), false);
+  assert.equal(w.available(action.offer(row)!), true);
+  off();
+  stop();
+  w.dispose();
+});
+test("resume invalidates list-only confirmations before the page reloads", async () => {
+  const { view } = catalog("billing.Payment"),
+    w = new RecordWorkspace();
+  const row = { id: 0, name: "old", version: 1 };
+  const action = recordAction(view, { id: "approve", label: "Approve", run: () => true });
+  const offer = action.offer(row)!;
+  const stop = w.watchOffers([offer]);
+  w.refresh();
+  assert.equal(await w.run(offer), false);
+  assert.equal(w.available(action.offer(row)!), false);
+  assert.equal(w.available(action.offer({ ...row, version: 2 })!), true);
+  stop();
+  w.dispose();
+});
+test("an old conflict does not invalidate an editor that opened during the action", async () => {
+  const { view } = catalog("billing.Payment"),
+    w = new RecordWorkspace();
+  const unmount = w.mount(view, 0);
+  await tick();
+  const deferred = Promise.withResolvers<void>();
+  const action = recordAction(view, {
+    id: "approve",
+    label: "Approve",
+    run: () => deferred.promise,
+  });
+  const run = w.run(action.offer(w.reading(view, 0)!.snapshot().record!)!);
+  unmount();
+  await tick();
+  const next = await w.open(view, 0);
+  next.change({ name: "keep" });
+  deferred.reject(new StaleAggregate("old"));
+  assert.equal(await run, false);
+  assert.equal(next.snapshot().stale, false);
+  assert.equal(next.snapshot().draft?.name, "keep");
+  w.dispose();
+});

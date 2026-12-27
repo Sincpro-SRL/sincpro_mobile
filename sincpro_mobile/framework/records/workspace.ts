@@ -55,9 +55,12 @@ function touches(change: Change, target: RecordTarget) {
 export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
   private readonly editors = new Map<string, Held>();
   private readonly invalid = new Set<Held>();
-  private readonly presented = new Set<{ offers: readonly RecordOffer[] }>();
+  private readonly presented = new Map<
+    string,
+    { target: RecordTarget; revision: symbol; rows: Map<object, number> }
+  >();
   private readonly expired = new WeakMap<object, Set<string>>();
-  private readonly retired = new WeakSet<RecordOffer>();
+  private readonly offeredAt = new WeakMap<RecordOffer, symbol>();
   private readonly observers = new Map<(change: Change) => void, string>();
   private stop?: () => void;
   private skip?: Editor;
@@ -91,35 +94,60 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
           if (this.invalid.delete(item)) void item.session.invalidate();
         });
       }
-      let expired = false;
-      for (const { offers } of this.presented) {
-        for (const offer of offers) {
-          if (!touches(change, offer.target)) continue;
-          const id = targetId(offer.target);
-          this.retired.add(offer);
-          if (
-            this.skip &&
-            this.editors.get(id)?.session === this.skip &&
-            this.skip.snapshot().record === offer.subject
-          )
-            continue;
-          const targets = this.expired.get(offer.subject) ?? new Set<string>();
-          targets.add(id);
-          this.expired.set(offer.subject, targets);
-          expired = true;
-        }
-      }
-      if (expired) this.update({});
+      this.expireOffers(change);
       for (const notify of this.observers.keys()) notify(change);
     });
   }
-  /** An offer may outlive its editor. Track the original row until a replacement arrives. */
+
+  private expireOffers(change?: Change) {
+    let changed = false;
+    for (const [id, slot] of this.presented) {
+      if (change && !touches(change, slot.target)) continue;
+      slot.revision = Symbol();
+      changed = true;
+      const saved =
+        this.skip && this.editors.get(id)?.session === this.skip
+          ? this.skip.snapshot().record
+          : undefined;
+      for (const row of slot.rows.keys()) {
+        if (row === saved) continue;
+        const targets = this.expired.get(row) ?? new Set<string>();
+        targets.add(id);
+        this.expired.set(row, targets);
+      }
+    }
+    if (changed) this.update({});
+  }
+
+  /** A dialog can outlive a render. Replacements share a revision until the target changes. */
   watchOffers(offers: readonly RecordOffer[]) {
     this.listen();
-    const binding = { offers };
-    this.presented.add(binding);
+    const registered = offers.map((offer) => {
+      const id = targetId(offer.target);
+      const slot = this.presented.get(id) ?? {
+        target: offer.target,
+        revision: Symbol(),
+        rows: new Map<object, number>(),
+      };
+      this.presented.set(id, slot);
+      if (!this.offeredAt.has(offer)) this.offeredAt.set(offer, slot.revision);
+      const row = offer.subject;
+      slot.rows.set(row, (slot.rows.get(row) ?? 0) + 1);
+      return { id, slot, row };
+    });
+    let released = false;
     return () => {
-      this.presented.delete(binding);
+      if (released) return;
+      released = true;
+      // Layout effects release and rebind in one turn, including StrictMode remounts.
+      queueMicrotask(() => {
+        for (const { id, slot, row } of registered) {
+          const count = slot.rows.get(row)!;
+          if (count > 1) slot.rows.set(row, count - 1);
+          else slot.rows.delete(row);
+          if (!slot.rows.size && this.presented.get(id) === slot) this.presented.delete(id);
+        }
+      });
     };
   }
   watch(entity: string, refresh: () => void) {
@@ -252,6 +280,7 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
   /** Call from host focus/resume. Dirty sessions retain their draft. */
   refresh() {
     if (this.closed) return;
+    this.expireOffers();
     for (const item of this.editors.values()) void item.session.invalidate();
     for (const [notify, entity] of this.observers)
       notify({ operation: "refresh", entities: [entity], keys: {} });
@@ -312,7 +341,8 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
       editor = held?.session.snapshot();
     return (
       !this.closed &&
-      !this.retired.has(offer) &&
+      (!this.offeredAt.has(offer) ||
+        this.offeredAt.get(offer) === this.presented.get(id)?.revision) &&
       (!!held || !this.expired.get(offer.subject)?.has(id)) &&
       (!held || !this.invalid.has(held)) &&
       !state.leaving &&
@@ -333,6 +363,7 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
   async run(offer: RecordOffer) {
     if (!this.available(offer)) return false;
     const id = targetId(offer.target);
+    const origin = this.editors.get(id);
     this.update({ running: [...this.state.running, id], problem: undefined });
     try {
       const affected = await offer.execute();
@@ -341,7 +372,8 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
     } catch (error) {
       const failure = failureOf(error);
       this.update({ problem: { target: offer.target, error, failure } });
-      if (failure.kind === "conflict") void this.editors.get(id)?.session.invalidate();
+      if (failure.kind === "conflict" && origin && this.editors.get(id) === origin)
+        void origin.session.invalidate();
       return false;
     } finally {
       this.update({ running: this.state.running.filter((key) => key !== id) });
