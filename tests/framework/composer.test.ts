@@ -10,7 +10,13 @@ import {
   type MobileModule,
   type ScreenVisit,
 } from "@sincpro/mobile/composer";
-import { recordPoint, RecordSelection } from "@sincpro/mobile/records";
+import {
+  recordPoint,
+  RecordSelection,
+  recordsFromService,
+  recordView,
+  RecordWorkspace,
+} from "@sincpro/mobile/records";
 import { memoryRouter } from "@sincpro/mobile/testing";
 
 const online = defineState("session.online", () => false);
@@ -323,4 +329,109 @@ test("an exception during the final policy check rejects the picker and removes 
   router.visits[0].props(view).finish("late");
   await assert.rejects(pending, /policy failed/);
   assert.equal(router.visits.length, 0);
+});
+
+for (const outcome of ["success", "failure", "abort"] as const) {
+  test("synchronous picker waits for host acknowledgement: " + outcome, async () => {
+    const runtime = createRuntime(),
+      caller = new AbortController();
+    let dismissals = 0;
+    const composer = createMobileComposer({
+      runtime,
+      modules: [{ id: "device", screens: [scan.bind()] }],
+      router: {
+        present(visit) {
+          if (outcome === "abort") caller.abort();
+          visit.props(scan).finish("chosen");
+          if (outcome === "failure") throw new Error("not mounted");
+        },
+        dismiss() {
+          dismissals++;
+        },
+      },
+    });
+    const result = composer.pick(scan, { mode: "qr" }, { signal: caller.signal });
+    if (outcome === "failure") await assert.rejects(result, /not mounted/);
+    else assert.equal(await result, outcome === "success" ? "chosen" : undefined);
+    assert.equal(dismissals, outcome === "failure" ? 0 : 1);
+    runtime.dispose();
+  });
+}
+
+test("a revoked screen can preserve a versioned draft without retaining access or its editor", async () => {
+  const runtime = createRuntime(),
+    router = memoryRouter();
+  const row = { id: 0, version: 1, name: "Original" };
+  const records = recordsFromService<typeof row, number, { name: string }>("sales.Customer", {
+    key: (customer) => customer.id,
+    draft: (customer) => ({ name: customer.name }),
+    read: async () => row,
+    search: async () => {
+      throw new Error("unused");
+    },
+    write: async () => {
+      throw new Error("no write allowed");
+    },
+  });
+  const view = recordView("sales.Customer", records);
+  const edit = defineScreen<number>("sales.edit");
+  const drafts = defineState<{ id: number; version: number; name: string } | undefined>(
+    "sales.draft",
+    () => undefined,
+  );
+  const composer = createMobileComposer({
+    runtime,
+    router,
+    modules: [{ id: "sales", enabled: (r) => r.get(online), screens: [edit.bind()] }],
+  });
+  runtime.set(online, true);
+  const first = composer.open(edit, 0);
+  const workspace = new RecordWorkspace(runtime.changes);
+  const editor = await workspace.open(view, 0);
+  const props = first.props(edit);
+  props.signal.addEventListener("abort", () => workspace.dispose());
+  props.onRevoke(() => {
+    const state = editor.snapshot();
+    assert.equal(props.signal.aborted, false);
+    if (state.dirty && state.record && state.draft)
+      runtime.set(drafts, {
+        id: state.record.id,
+        version: state.record.version,
+        name: state.draft.name,
+      });
+  });
+  editor.change({ name: "Draft" });
+  runtime.set(online, false);
+  assert.equal(workspace.reading(view, 0), undefined);
+  assert.equal(composer.find(first.key), undefined);
+  assert.throws(() => composer.open(edit, 0), /Unavailable/);
+  runtime.set(online, true);
+  const next = composer.open(edit, 0);
+  const reopened = new RecordWorkspace(runtime.changes);
+  const current = await reopened.open(view, next.props(edit).params);
+  const backup = runtime.get(drafts)!;
+  assert.equal(backup.id, 0);
+  assert.equal(backup.version, current.snapshot().record!.version);
+  current.change({ name: backup.name });
+  assert.equal(current.snapshot().draft?.name, "Draft");
+  assert.equal(row.name, "Original");
+  reopened.dispose();
+  runtime.dispose();
+  assert.equal(createRuntime().get(drafts), undefined);
+});
+
+test("revocation cleanup skips explicit closes, unregistered callbacks and logout", () => {
+  const { runtime, composer } = fixture();
+  runtime.set(online, true);
+  let saved = 0;
+  const open = () => composer.open(scan, { mode: "qr" }).props(scan);
+  const first = open();
+  first.onRevoke(() => saved++);
+  first.cancel();
+  open().onRevoke(() => saved++)();
+  runtime.set(online, false);
+  runtime.set(online, true);
+  open().onRevoke(() => saved++);
+  runtime.dispose();
+  assert.equal(saved, 0);
 });

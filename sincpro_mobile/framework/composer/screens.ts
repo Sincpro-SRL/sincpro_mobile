@@ -5,6 +5,8 @@ import type { MobileRuntime } from "./runtime";
 export interface ScreenProps<P, R = void> {
   readonly params: P;
   readonly signal: AbortSignal;
+  /** Save only permitted draft data, synchronously, before losing the view within this session. */
+  onRevoke(listener: () => void): () => void;
   finish(result: R): void;
   cancel(): void;
 }

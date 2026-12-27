@@ -14,7 +14,7 @@ import { Actions } from "@sincpro/mobile-ui/Actions";
 import { Dialog } from "@sincpro/mobile-ui/Dialog";
 import { Typography } from "@sincpro/mobile-ui/Typography";
 import type { Meta, StoryObj } from "@storybook/react-native";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ScrollView } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -150,6 +150,16 @@ function Modules() {
     });
     return { composer, model, paymentId: payment.uuid };
   });
+  const generation = useRef(0);
+  useEffect(() => {
+    const mounted = ++generation.current;
+    return () => {
+      // StrictMode can reacquire this same session before the microtask runs.
+      queueMicrotask(() => {
+        if (generation.current === mounted) demo.composer.runtime.dispose();
+      });
+    };
+  }, [demo]);
   return (
     <ComposerProvider composer={demo.composer}>
       {visit?.presentation === "push" ? (

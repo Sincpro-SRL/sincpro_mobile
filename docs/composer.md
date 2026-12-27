@@ -93,9 +93,35 @@ Implementar `MobileRouter` con dos callbacks síncronos. `present(visit)` pide a
 El [adaptador de rutas por archivo](../examples/composer/routes.ts) ejemplifica un host Expo Router. El host define su archivo `app/(private)/visit/[visit].tsx` y traduce `push` a su router. El parámetro `visit` permite buscar `composer.find(key)` y montar `<ScreenOutlet visit={current} />` bajo el provider. Si la visita ya no existe, salir a un destino seguro. Implementar `close(key)` comprobando qué visita se retira. Un `back()` incondicional puede cerrar la pantalla equivocada. Un host con navegación programática puede enviar la visita directamente a su propio contenedor. Ninguno de los dos requiere rutas en las librerías.
 
 1. Para eventos internos usar `composer.open(referencia, params)`. Para enlaces externos, el host valida origen y ruta, extrae el valor una vez y llama a `composer.openLink(id, raw)`. Solo las pantallas con `decode` admiten enlaces. Los ids de visita son efímeros y privados. En arranque en frío abrir una referencia pública nueva.
-2. Para esperar un resultado usar `await composer.pick(referencia, params, { signal })`. `finish(valor)` cierra y devuelve el resultado. `cancel()`, el aborto del llamador y la retirada nativa devuelven `undefined`. Reservar ese valor para cancelación. Un fallo del adaptador rechaza la promesa. La señal de una visita se cancela al cerrarla.
+2. Para esperar un resultado usar `await composer.pick(referencia, params, { signal })`. `finish(valor)` cierra y devuelve el resultado. `cancel()`, el aborto del llamador y la retirada nativa devuelven `undefined`. Reservar ese valor para cancelación. El resultado se confirma cuando termina `present`, incluso si el host responde de forma síncrona. Un fallo del adaptador rechaza la promesa. La señal de una visita se cancela al cerrarla.
 3. En un editor interceptar la salida antes de quitar la ruta y usar `workspace.request(() => visit.cancel())`. El guard resuelve borradores según la [guía de fichas](composition.md). Una salida ya autorizada no debe volver a interceptarse. Si el host ya retiró la visita, llamar una sola vez a `visit.removed()` para cancelar el resultado sin pedir otro retroceso. Perder el foco o desmontar un componente temporalmente no implica retirar su ruta.
 4. Para un flujo que sobreviva al cierre de la app guardar el estado de negocio y reabrir por referencia. El compositor no persiste promesas ni descarga paquetes de terceros.
+
+## Revocación con un editor abierto
+
+La pérdida de acceso cierra la vista incluso con cambios pendientes. Si la política de la app permite recuperar borradores durante esa misma sesión, registrar `onRevoke` desde la pantalla. El callback se ejecuta de forma síncrona antes de abortar la visita. Devolver la función de desuscripción desde el efecto de React. El cierre normal y `runtime.dispose()` omiten esta recuperación. Si la política requiere eliminar los datos al revocar el acceso, omitir el callback.
+
+```ts
+import { defineState, type MobileRuntime, type ScreenProps } from "@sincpro/mobile/composer";
+
+type Draft = { id: string; version: number; name: string };
+const drafts = defineState<ReadonlyMap<string, Draft>>("customers.drafts", () => new Map());
+
+export function keepCustomerDraft(
+  runtime: MobileRuntime,
+  props: ScreenProps<{ id: string }>,
+  readDirty: () => Draft | undefined,
+) {
+  return props.onRevoke(() => {
+    const draft = readDirty();
+    if (draft && draft.id === props.params.id) {
+      runtime.update(drafts, (current) => new Map(current).set(draft.id, { ...draft }));
+    }
+  });
+}
+```
+
+Conservar solo los campos permitidos. No ejecutar Commands ni retener el editor. Cuando se restablezca el acceso, volver a consultar el registro y verificar su versión y permisos antes de ofrecer la recuperación. Limpiar la copia al guardar o descartarla. Si pueden coexistir varios borradores del mismo cliente, incluir también la identidad del flujo en la clave.
 
 ## Pruebas
 

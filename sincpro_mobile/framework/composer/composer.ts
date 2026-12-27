@@ -21,7 +21,7 @@ export interface MobileModule {
 }
 
 type Entry = { module: MobileModule; binding: ScreenBinding };
-type Active = { visit: ScreenVisit; entry: Entry; params: unknown };
+type Active = { visit: ScreenVisit; entry: Entry; params: unknown; revoke: () => void };
 let sequence = 0;
 
 function register<T>(entries: Map<string, T>, kind: string, id: string, value: T) {
@@ -66,14 +66,14 @@ export function createMobileComposer({
     return enabled(entry.module) && entry.binding.screen.allows(runtime, params);
   }
   function guard() {
-    for (const { entry, params, visit } of [...active.values()].reverse()) {
+    for (const { entry, params, revoke } of [...active.values()].reverse()) {
       try {
         if (!runtime.signal.aborted && permitted(entry, params)) continue;
       } catch (error) {
         loggerAdapter.error("Screen access check failed", { error: String(error) });
       }
       try {
-        visit.cancel();
+        revoke();
       } catch (error) {
         loggerAdapter.error("Screen dismissal failed", { error: String(error) });
       }
@@ -82,29 +82,64 @@ export function createMobileComposer({
   function present(
     screen: ScreenToken,
     params: unknown,
-    pending?: { resolve: (value: unknown) => void; reject: (error: unknown) => void },
+    pending?: {
+      signal?: AbortSignal;
+      resolve: (value: unknown) => void;
+      reject: (error: unknown) => void;
+    },
   ) {
     if (runtime.signal.aborted) throw new Error("Disposed mobile runtime");
     const entry = resolve(screen);
     if (!permitted(entry, params)) throw new Error("Unavailable screen: " + screen.id);
     const key = "visit-" + ++sequence;
     const controller = new AbortController();
-    function close(dismiss: boolean, result?: unknown) {
+    let presenting = true;
+    let afterPresent: (() => void) | undefined;
+    const recovery = new Set<() => void>();
+    function onRevoke(listener: () => void) {
+      if (active.has(key)) recovery.add(listener);
+      return () => {
+        recovery.delete(listener);
+      };
+    }
+    function revoke() {
+      close(true, undefined, true);
+    }
+    function close(dismiss: boolean, result?: unknown, revoked = false) {
       if (!active.delete(key)) return;
       if (!active.size) {
         stop?.();
         stop = undefined;
         runtime.signal.removeEventListener("abort", guard);
       }
-      controller.abort();
-      try {
-        if (dismiss) router.dismiss(visit);
-      } catch (error) {
-        if (!pending) throw error;
-        pending.reject(error);
-        return;
+      pending?.signal?.removeEventListener("abort", visit.cancel);
+      if (revoked && !runtime.signal.aborted) {
+        for (const save of recovery) {
+          if (runtime.signal.aborted) break;
+          try {
+            save();
+          } catch (error) {
+            loggerAdapter.error("Screen draft recovery failed", { error: String(error) });
+          }
+        }
       }
-      pending?.resolve(result);
+      recovery.clear();
+      controller.abort();
+      // A synchronous host can finish during present and still fail to mount the route.
+      function complete() {
+        try {
+          if (dismiss) router.dismiss(visit);
+        } catch (error) {
+          if (!pending) throw error;
+          pending.reject(error);
+          return;
+        }
+        pending?.resolve(
+          pending.signal?.aborted || runtime.signal.aborted ? undefined : result,
+        );
+      }
+      if (presenting) afterPresent = complete;
+      else complete();
     }
     const visit: ScreenVisit = {
       key,
@@ -117,6 +152,7 @@ export function createMobileComposer({
           params: params as P,
           signal: controller.signal,
           cancel: visit.cancel,
+          onRevoke,
           finish: (result: R) => {
             if (!active.has(key)) return;
             let allowed: boolean;
@@ -124,11 +160,12 @@ export function createMobileComposer({
               allowed = permitted(entry, params);
             } catch (error) {
               pending?.reject(error);
-              close(true);
+              revoke();
               if (!pending) throw error;
               return;
             }
-            close(true, allowed ? result : undefined);
+            if (allowed) close(true, result);
+            else revoke();
           },
         };
       },
@@ -139,7 +176,8 @@ export function createMobileComposer({
       stop = runtime.watch(guard);
       runtime.signal.addEventListener("abort", guard);
     }
-    active.set(key, { visit, entry, params });
+    active.set(key, { visit, entry, params, revoke });
+    pending?.signal?.addEventListener("abort", visit.cancel);
     try {
       router.present(visit);
     } catch (error) {
@@ -147,6 +185,8 @@ export function createMobileComposer({
       visit.removed();
       throw error;
     }
+    presenting = false;
+    afterPresent?.();
     return visit;
   }
   function open<P, R>(screen: Screen<P, R>, params: NoInfer<P>) {
@@ -159,18 +199,11 @@ export function createMobileComposer({
   ) {
     return new Promise<R | undefined>((resolve, reject) => {
       if (signal?.aborted) return resolve(undefined);
-      const visit = present(screen, params, {
+      present(screen, params, {
+        signal,
         resolve: (result) => resolve(result as R | undefined),
         reject,
       });
-      if (!signal || visit.signal.aborted) return;
-      if (signal.aborted) return visit.cancel();
-      signal.addEventListener("abort", visit.cancel);
-      visit.signal.addEventListener(
-        "abort",
-        () => signal.removeEventListener("abort", visit.cancel),
-        { once: true },
-      );
     });
   }
   function openLink(id: string, raw: unknown) {
