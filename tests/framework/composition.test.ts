@@ -980,3 +980,145 @@ test("remounting before cleanup and standalone sessions both retain their reader
   assert.equal(w.reading(view, 0), undefined);
   w.dispose();
 });
+
+test("separate registrations restore only the action presented again", async () => {
+  const { view, rows } = catalog("billing.Payment"),
+    w = new RecordWorkspace();
+  const row = rows.get(0)!;
+  const approve = recordAction(view, {
+    id: "approve",
+    label: "Approve",
+    run: () => true,
+  }).offer(row)!;
+  const share = recordAction(view, { id: "share", label: "Share", run: () => true }).offer(
+    row,
+  )!;
+  w.watchOffers([approve])();
+  await tick();
+  let enabled = w.available(approve);
+  const off = w.subscribe(() => {
+    enabled = w.available(approve);
+  });
+  const stopShare = w.watchOffers([share]);
+  assert.equal(await w.run(approve), false);
+  const stopApprove = w.watchOffers([approve]);
+  assert.equal(enabled, true);
+  stopApprove();
+  await tick();
+  assert.equal(await w.run(approve), false);
+  assert.equal(w.available(share), true);
+  off();
+  stopShare();
+  w.dispose();
+});
+
+test("a new offer cannot reauthorize a detached row after a change", async () => {
+  const { view, rows } = catalog("billing.Payment"),
+    w = new RecordWorkspace();
+  const action = recordAction(view, { id: "approve", label: "Approve", run: () => true });
+  const row = rows.get(0)!;
+  w.watchOffers([action.offer(row)!])();
+  await tick();
+  w.announce("changed", [view.target(0)]);
+  const next = action.offer(row)!;
+  assert.equal(w.available(next), false);
+  const stop = w.watchOffers([next]);
+  assert.equal(await w.run(next), false);
+  stop();
+  w.dispose();
+});
+
+test("folded save rejects an unwatched cached version but accepts a fresh list instance", async () => {
+  const { view, rows } = catalog("billing.Payment"),
+    w = new RecordWorkspace();
+  const cached = { ...rows.get(0)! };
+  const fold = w.mount(view, 0);
+  await tick();
+  w.reading(view, 0)!.change({ name: "new" });
+  fold();
+  await tick();
+  await w.request(() => {});
+  await w.resolve("save");
+  await tick();
+  const action = recordAction(view, { id: "approve", label: "Approve", run: () => true });
+  const old = action.offer(cached)!;
+  const stop = w.watchOffers([old]);
+  assert.equal(await w.run(old), false);
+  assert.equal(w.available(action.offer({ ...rows.get(0)! })!), true);
+  assert.equal(w.available(action.offer({ ...cached, version: 3 })!), true);
+  stop();
+  w.dispose();
+});
+
+for (const choice of ["save", "discard"] as const) {
+  test("a resumed workflow can reacquire its folded editor after " + choice, async () => {
+    const { view } = catalog("billing.Payment"),
+      w = new RecordWorkspace();
+    const fold = w.mount(view, 0);
+    await tick();
+    const reader = w.reading(view, 0)!;
+    reader.change({ name: "new" });
+    fold();
+    await tick();
+    await w.request(async () => {
+      const resumed = await w.open(view, 0);
+      await tick();
+      assert.equal(resumed.snapshot().status, "ready");
+      assert.equal(w.reading(view, 0), resumed);
+    });
+    assert.equal(await w.resolve(choice), true);
+    w.dispose();
+  });
+}
+
+test("actions in different menus can reuse a string id without dismissing each other's failures", async () => {
+  const { view, rows } = catalog("people.Member"),
+    w = new RecordWorkspace();
+  let retry = false;
+  const first = recordAction(view, {
+    id: "send",
+    label: "Send mail",
+    run: () => {
+      throw new Error("mail");
+    },
+  });
+  const second = recordAction(view, {
+    id: "send",
+    label: "Send SMS",
+    run: () => {
+      if (!retry) throw new Error("sms");
+    },
+  });
+  const row = rows.get(0)!;
+  await w.run(first.offer(row)!);
+  await w.run(second.offer(row)!);
+  assert.deepEqual(
+    w.snapshot().problems.map((p) => p.label),
+    ["Send mail", "Send SMS"],
+  );
+  retry = true;
+  await w.run(second.offer(row)!);
+  assert.deepEqual(
+    w.snapshot().problems.map((p) => p.label),
+    ["Send mail"],
+  );
+  w.dispose();
+});
+
+test("a committed row still expires on a later notice after its editor unmounts", async () => {
+  const { view } = catalog("people.Member"),
+    w = new RecordWorkspace();
+  const fold = w.mount(view, 0);
+  await tick();
+  const reader = w.reading(view, 0)!;
+  reader.change({ name: "next" });
+  await reader.save();
+  const accepted = reader.snapshot().record!;
+  fold();
+  await tick();
+  const action = recordAction(view, { id: "approve", label: "Approve", run: () => true });
+  assert.equal(w.available(action.offer(accepted)!), true);
+  w.announce("changed", [view.target(0)]);
+  assert.equal(w.available(action.offer(accepted)!), false);
+  w.dispose();
+});
