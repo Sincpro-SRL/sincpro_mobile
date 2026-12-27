@@ -94,6 +94,7 @@ export function createMobileComposer({
     const key = "visit-" + ++sequence;
     const controller = new AbortController();
     let presenting = true;
+    let removed = false;
     let afterPresent: (() => void) | undefined;
     const recovery = new Set<() => void>();
     function onRevoke(listener: () => void) {
@@ -103,9 +104,9 @@ export function createMobileComposer({
       };
     }
     function revoke() {
-      close(true, undefined, true);
+      close(undefined, true);
     }
-    function close(dismiss: boolean, result?: unknown, revoked = false) {
+    function close(result?: unknown, revoked = false) {
       if (!active.delete(key)) return;
       if (!active.size) {
         stop?.();
@@ -127,16 +128,24 @@ export function createMobileComposer({
       controller.abort();
       // A synchronous host can finish during present and still fail to mount the route.
       function complete() {
+        // Native back before acknowledgement cancels the staged result. A host may also
+        // acknowledge our own dismissal from inside dismiss(), which is not a back gesture.
+        if (removed) {
+          pending?.resolve(undefined);
+          return;
+        }
         try {
-          if (dismiss) router.dismiss(visit);
+          router.dismiss(visit);
+          if (!pending) return;
+          const canceled =
+            pending.signal?.aborted ||
+            runtime.signal.aborted ||
+            (result !== undefined && !permitted(entry, params));
+          pending.resolve(canceled ? undefined : result);
         } catch (error) {
           if (!pending) throw error;
           pending.reject(error);
-          return;
         }
-        pending?.resolve(
-          pending.signal?.aborted || runtime.signal.aborted ? undefined : result,
-        );
       }
       if (presenting) afterPresent = complete;
       else complete();
@@ -164,13 +173,16 @@ export function createMobileComposer({
               if (!pending) throw error;
               return;
             }
-            if (allowed) close(true, result);
+            if (allowed) close(result);
             else revoke();
           },
         };
       },
-      cancel: () => close(true),
-      removed: () => close(false),
+      cancel: () => close(),
+      removed: () => {
+        removed = true;
+        close();
+      },
     };
     if (!active.size) {
       stop = runtime.watch(guard);

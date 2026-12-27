@@ -435,3 +435,62 @@ test("revocation cleanup skips explicit closes, unregistered callbacks and logou
   runtime.dispose();
   assert.equal(saved, 0);
 });
+
+for (const stage of ["present", "dismiss"] as const) {
+  test(
+    "the host can withdraw access during " + stage + " before committing the result",
+    async () => {
+      const runtime = createRuntime();
+      runtime.set(online, true);
+      const composer = createMobileComposer({
+        runtime,
+        modules: [hardware],
+        router: {
+          present(visit) {
+            visit.props(scan).finish("code");
+            if (stage === "present") runtime.set(online, false);
+          },
+          dismiss() {
+            if (stage === "dismiss") runtime.set(online, false);
+          },
+        },
+      });
+      assert.equal(await composer.pick(scan, { mode: "qr" }), undefined);
+    },
+  );
+}
+test("native removal during presentation cancels a staged picker without a duplicate dismissal", async () => {
+  const runtime = createRuntime();
+  runtime.set(online, true);
+  const composer = createMobileComposer({
+    runtime,
+    modules: [hardware],
+    router: {
+      present(visit) {
+        visit.props(scan).finish("staged");
+        visit.removed();
+      },
+      dismiss() {
+        assert.fail("native route already gone");
+      },
+    },
+  });
+  assert.equal(await composer.pick(scan, { mode: "qr" }), undefined);
+});
+test("native acknowledgement of our own dismissal preserves the selection", async () => {
+  const runtime = createRuntime();
+  runtime.set(online, true);
+  const composer = createMobileComposer({
+    runtime,
+    modules: [hardware],
+    router: {
+      present(visit) {
+        visit.props(scan).finish("chosen");
+      },
+      dismiss(visit) {
+        visit.removed();
+      },
+    },
+  });
+  assert.equal(await composer.pick(scan, { mode: "qr" }), "chosen");
+});
