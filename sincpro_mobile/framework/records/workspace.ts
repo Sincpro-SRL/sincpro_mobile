@@ -55,6 +55,8 @@ function touches(change: Change, target: RecordTarget) {
 export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
   private readonly editors = new Map<string, Held>();
   private readonly invalid = new Set<Held>();
+  private readonly presented = new Set<{ offers: readonly RecordOffer[] }>();
+  private readonly expired = new WeakMap<object, Set<string>>();
   private readonly observers = new Map<(change: Change) => void, string>();
   private stop?: () => void;
   private skip?: Editor;
@@ -88,8 +90,30 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
           if (this.invalid.delete(item)) void item.session.invalidate();
         });
       }
+      let expired = false;
+      for (const { offers } of this.presented) {
+        for (const offer of offers) {
+          if (!touches(change, offer.target)) continue;
+          const id = targetId(offer.target);
+          if (this.editors.has(id)) continue;
+          const targets = this.expired.get(offer.subject) ?? new Set<string>();
+          targets.add(id);
+          this.expired.set(offer.subject, targets);
+          expired = true;
+        }
+      }
+      if (expired) this.update({});
       for (const notify of this.observers.keys()) notify(change);
     });
+  }
+  /** List rows have no editor to invalidate. Track their original snapshots while visible. */
+  watchOffers(offers: readonly RecordOffer[]) {
+    this.listen();
+    const binding = { offers };
+    this.presented.add(binding);
+    return () => {
+      this.presented.delete(binding);
+    };
   }
   watch(entity: string, refresh: () => void) {
     this.listen();
@@ -281,6 +305,7 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
       editor = held?.session.snapshot();
     return (
       !this.closed &&
+      !this.expired.get(offer.subject)?.has(id) &&
       (!held || !this.invalid.has(held)) &&
       !state.leaving &&
       !state.pending &&
@@ -321,6 +346,7 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
     this.closed = true;
     this.stop?.();
     this.observers.clear();
+    this.presented.clear();
     this.invalid.clear();
     this.next = undefined;
     for (const held of this.editors.values()) {

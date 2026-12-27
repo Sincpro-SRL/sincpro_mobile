@@ -646,3 +646,56 @@ test("editing back to baseline replays a deferred invalidation even if a prior r
     w.dispose();
   }
 });
+
+test("a list confirmation expires on a matching notice before the replacement page arrives", async () => {
+  const { view } = catalog("billing.Payment"),
+    feed = changeFeed(),
+    w = new RecordWorkspace(feed);
+  let writes = 0;
+  const approve = recordAction(view, {
+    id: "approve",
+    label: "Approve",
+    confirm: (r) => r.name,
+    run: () => {
+      writes++;
+    },
+  });
+  const row = { id: 0, name: "old", version: 1 },
+    old = approve.offer(row)!,
+    other = approve.offer({ ...row, id: 1 })!;
+  const release = w.watchOffers([old, other]);
+  feed.announce({
+    operation: "paid",
+    entities: [view.entity],
+    keys: { [view.entity]: ["0"] },
+  });
+  assert.equal(await w.run(old), false);
+  assert.equal(writes, 0);
+  assert.equal(w.available(other), true);
+  release();
+  const fresh = approve.offer({ ...row, version: 2, name: "new" })!;
+  const off = w.watchOffers([fresh]);
+  assert.equal(w.available(approve.offer(row)!), false);
+  assert.equal(await w.run(fresh), true);
+  assert.equal(writes, 1);
+  feed.announce({ operation: "all", entities: [view.entity], keys: {} });
+  assert.equal(w.available(fresh), false);
+  off();
+  w.dispose();
+});
+test("a throwing ChangeFeed subscriber cannot change the outcome of a save", async () => {
+  const { view } = catalog("people.Member"),
+    feed = changeFeed(),
+    w = new RecordWorkspace(feed);
+  const off = feed.follow(() => {
+    throw new Error("view failed");
+  });
+  const reader = await w.open(view, 0);
+  let accepted = 0;
+  reader.change({ name: "saved" });
+  assert.equal(await reader.save(() => accepted++), true);
+  assert.equal(accepted, 1);
+  assert.equal(reader.snapshot().dirty, false);
+  off();
+  w.dispose();
+});

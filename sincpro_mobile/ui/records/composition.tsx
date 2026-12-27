@@ -177,10 +177,12 @@ function useActionPress(workspace: RecordWorkspace, offers: readonly RecordOffer
   const live = useRef<readonly RecordOffer[]>(offers);
   useLayoutEffect(() => {
     live.current = offers;
+    const release = workspace.watchOffers(offers);
     return () => {
+      release();
       live.current = [];
     };
-  }, [offers]);
+  }, [workspace, offers]);
   return async function press(offer: RecordOffer) {
     if (offer.danger || offer.confirmation) {
       const confirmed = await Dialog.requestConfirmation({
