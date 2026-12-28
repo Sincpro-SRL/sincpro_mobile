@@ -1176,7 +1176,7 @@ for (const outcome of ["success", "failure", "before regrant", "logout"] as cons
       assert.equal(next.snapshot().running.length, 1);
       assert.equal(await next.run(offer), false);
       assert.equal(next.available(action.offer(rows.get(1)!)!), true);
-      assert.equal(await next.request(() => assert.fail("still running")), false);
+      assert.equal(await next.request(() => {}), true);
       assert.equal(attempts, 1);
       if (outcome === "logout") {
         runtime.dispose();
@@ -1194,6 +1194,7 @@ for (const outcome of ["success", "failure", "before regrant", "logout"] as cons
         assert.equal(reader.snapshot().record?.version, 2);
         assert.equal(next.snapshot().problem, undefined);
       } else {
+        rows.set(0, { ...rows.get(0)!, version: 2 });
         pending.reject(new StaleAggregate("changed"));
         assert.equal(await result, false);
       }
@@ -1203,7 +1204,8 @@ for (const outcome of ["success", "failure", "before regrant", "logout"] as cons
       assert.equal(next.snapshot().problem?.failure.kind, "conflict");
       assert.equal(next.snapshot().problem?.error, undefined);
       await new Promise((resolve) => setImmediate(resolve));
-      assert.equal(await next.run(offer), true);
+      if (outcome === "failure") assert.equal(reader.snapshot().record?.version, 2);
+      assert.equal(await next.run(action.offer(reader.snapshot().record!)!), true);
       assert.equal(next.snapshot().problem, undefined);
       assert.equal(attempts, 2);
     }

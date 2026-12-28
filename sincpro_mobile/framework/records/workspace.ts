@@ -84,6 +84,8 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
   private readonly savedVersions = new Map<string, number>();
   private readonly observers = new Map<(change: Change) => void, string>();
   private stop?: () => void;
+  private stopConflicts?: () => void;
+  private readonly actionOwner = Symbol("workspace");
   private readonly actions: ActionStore;
   private readonly subscriptions = new Set<() => void>();
   private skip?: Editor;
@@ -137,6 +139,9 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
   }
   private listen() {
     if (this.closed) throw new Error("Disposed record workspace");
+    this.stopConflicts ??= this.actions.followConflicts(this.actionOwner, (id) => {
+      void this.editors.get(id)?.session.invalidate();
+    });
     this.stop ??= this.changes.follow((change) => {
       for (const item of this.editors.values()) {
         if (
@@ -387,7 +392,7 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
       this.state.leaving ||
       this.next ||
       this.state.saving ||
-      this.actions.snapshot().running.length ||
+      this.actions.runningFor(this.actionOwner) ||
       [...this.editors.values()].some((e) => e.session.snapshot().status === "saving")
     )
       return false;
@@ -472,6 +477,7 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
     const id = targetId(offer.target);
     const origin = this.editors.get(id);
     return this.actions.run(
+      this.actionOwner,
       offer,
       (affected) => this.publish(offer.id, affected),
       () => {
@@ -485,6 +491,7 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
   dispose() {
     this.closed = true;
     this.stop?.();
+    this.stopConflicts?.();
     for (const off of this.subscriptions) off();
     this.state = { ...this.state, running: [], problems: [], problem: undefined };
     this.observers.clear();

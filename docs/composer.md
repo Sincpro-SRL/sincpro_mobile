@@ -113,7 +113,7 @@ export function paymentFlow(runtime: MobileRuntime) {
 
 Llamar una vez a `paymentFlow` por flujo y conservar la función fuera de la vista. En React pasar el mismo ámbito como segundo argumento de `useRecordWorkspace(runtime.changes, actions)`. Omitirlo conserva el seguimiento local de cada pantalla. Al salir, liberar el workspace imperativo con `dispose()`. El hook lo libera al desmontar.
 
-- Mientras corre `workspace.run`, el bloqueo por entidad y clave alcanza a todas las visitas del ámbito. Un éxito publica los cambios en el feed original mientras la cuenta siga activa. Los servicios que anuncian sus propias escrituras deben compartir ese feed.
+- Mientras corre `workspace.run`, el bloqueo por entidad y clave alcanza a todas las visitas del ámbito. Solo la visita que inició la acción espera al salir. Las demás pueden volver atrás y mantienen su propio control de borradores. Un conflicto refresca el lector del registro en las otras visitas activas sin descartar cambios locales. Un éxito publica los cambios en el feed original mientras la cuenta siga activa. Los servicios que anuncian sus propias escrituras deben compartir ese feed.
 - Un fallo queda en `workspace.snapshot().problems` aunque la acción termine sin pantalla abierta. El banner integrado permite descartarlo. Un reintento exitoso de la misma acción lo retira. Conservar la definición de `recordAction` para mantener su identidad entre visitas. Verificar un resultado incierto con el servicio antes de reintentar.
 - Compartir un ámbito solo entre vistas autorizadas a ver los mismos avisos. Conserva la clave, el grupo, la etiqueta y la clasificación del fallo. Evitar datos sensibles en esos campos. Omite el error crudo y el detalle del servidor. Cerrar la cuenta borra bloqueos y avisos. La revocación de una visita no cancela un Command ya enviado.
 - Para sobrevivir al cierre del proceso, usar una clave de idempotencia y [entrega durable](composition.md). El ámbito vive en memoria.
@@ -135,7 +135,7 @@ Usar una sesión nueva al reabrir. Si se usa `useRecordBlock`, esperar la recupe
 | `failed`    | Revisar `kind` y `draft`. Ante un conflicto, reconciliar. Si el resultado remoto es incierto, verificarlo antes de reintentar. |
 | `undefined` | No hay cambios que rescatar o se canceló la recuperación. Al cerrar la cuenta, salir del flujo sin leer.                       |
 
-Limpiar la copia al guardar o descartarla si aún es la misma promesa. Si pueden coexistir varios borradores del mismo cliente, incluir la identidad del flujo en la clave. Cancelar la recuperación no revierte una escritura que ya comenzó. El seguimiento vive en memoria. Para recuperar el resultado después de reiniciar el proceso, usar la [entrega durable](composition.md).
+Llamar a `clearRecovery()` del resultado de `reopen` al guardar o descartar. Solo elimina la copia si aún es la misma promesa. Si pueden coexistir varios borradores del mismo cliente, incluir la identidad del flujo en la clave. Cancelar la recuperación no revierte una escritura que ya comenzó. El seguimiento vive en memoria. Para recuperar el resultado después de reiniciar el proceso, usar la [entrega durable](composition.md).
 
 ## Pruebas
 

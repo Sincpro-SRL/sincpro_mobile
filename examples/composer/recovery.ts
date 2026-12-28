@@ -30,6 +30,7 @@ export async function reopen(
   props: ScreenProps<{ id: string }>,
   session: RecordSession<Customer, string, Edit>,
 ) {
+  if (runtime.signal.aborted || props.signal.aborted) return;
   const id = props.params.id;
   const pending = runtime.get(drafts).get(id);
   const outcome = await pending;
@@ -54,5 +55,14 @@ export async function reopen(
     runtime.get(drafts).get(id) !== pending
   )
     return;
-  return { current: session.snapshot().record, outcome };
+  function clearRecovery() {
+    if (!pending || runtime.signal.aborted) return;
+    runtime.update(drafts, (current) => {
+      if (current.get(id) !== pending) return current;
+      const remaining = new Map(current);
+      remaining.delete(id);
+      return remaining;
+    });
+  }
+  return { current: session.snapshot().record, outcome, clearRecovery };
 }

@@ -20,16 +20,28 @@ export interface ActionState {
 }
 
 export class ActionStore extends SnapshotStore<ActionState> {
+  private readonly owners = new Map<string, symbol>();
+  private readonly readers = new Map<symbol, (id: string) => void>();
+  followConflicts(owner: symbol, refresh: (id: string) => void) {
+    this.readers.set(owner, refresh);
+    return () => this.readers.delete(owner);
+  }
+  runningFor(owner: symbol) {
+    return [...this.owners.values()].includes(owner);
+  }
   constructor(private readonly signal?: AbortSignal) {
     super({ running: [], problems: [] });
   }
   private readonly reset = () => {
+    this.owners.clear();
+    this.readers.clear();
     this.update({ running: [], problems: [], problem: undefined });
   };
   available(id: string) {
     return !this.signal?.aborted && !this.state.running.includes(id);
   }
   async run(
+    owner: symbol,
     offer: RecordOffer,
     publish: (affected: readonly RecordTarget[]) => void,
     onConflict: () => void,
@@ -38,7 +50,8 @@ export class ActionStore extends SnapshotStore<ActionState> {
     if (!this.available(id)) return false;
     if (!this.state.running.length && !this.state.problems.length)
       this.signal?.addEventListener("abort", this.reset, { once: true });
-    this.update({ running: [...this.state.running, id] });
+    this.owners.set(id, owner);
+    this.update({ running: [...this.owners.keys()] });
     try {
       if (this.signal?.aborted) return false;
       const affected = await offer.execute();
@@ -64,11 +77,14 @@ export class ActionStore extends SnapshotStore<ActionState> {
           ? this.state.problems.map((item) => (item === previous ? problem : item))
           : [...this.state.problems, problem],
       );
-      if (failure.kind === "conflict") onConflict();
+      if (failure.kind === "conflict" && !this.signal?.aborted) {
+        onConflict();
+        for (const [reader, refresh] of [...this.readers]) if (reader !== owner) refresh(id);
+      }
       return false;
     } finally {
-      if (!this.signal?.aborted)
-        this.update({ running: this.state.running.filter((key) => key !== id) });
+      this.owners.delete(id);
+      if (!this.signal?.aborted) this.update({ running: [...this.owners.keys()] });
       this.releaseIfIdle();
     }
   }

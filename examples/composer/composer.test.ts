@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createMobileComposer, createRuntime, defineScreen } from "@sincpro/mobile/composer";
+import {
+  createMobileComposer,
+  createRuntime,
+  defineScreen,
+  defineState,
+} from "@sincpro/mobile/composer";
 import { RecordSession, recordsFromService } from "@sincpro/mobile/records";
 import { memoryRouter } from "@sincpro/mobile/testing";
 
@@ -16,7 +21,7 @@ import {
   printing,
   receiptTools,
 } from "./modules";
-import { reopen } from "./recovery";
+import { keepCustomerDraft, reopen } from "./recovery";
 import { routeAdapter } from "./routes";
 
 test("one app opens a payment without hardware, another selects a device without affecting the first", async () => {
@@ -133,4 +138,53 @@ test("payment actions survive visits to the same payment and stay isolated by ac
   account.dispose();
   assert.throws(() => paymentActions(account, "43"), /disposed/i);
   other.dispose();
+});
+
+test("clearing a handled recovery cannot delete a later customer draft", async () => {
+  const runtime = createRuntime();
+  const allowed = defineState("customer.enabled", () => true);
+  const screen = defineScreen<{ id: string }>("customer", {
+    allowed: (current) => current.get(allowed),
+  });
+  const composer = createMobileComposer({
+    runtime,
+    router: memoryRouter(),
+    modules: [{ id: "customers", screens: [screen.bind()] }],
+  });
+  const row = { id: "1", version: 1, name: "Ada" };
+  const records = recordsFromService<typeof row, string, { name: string }>("customer", {
+    key: (customer) => customer.id,
+    draft: (customer) => ({ name: customer.name }),
+    read: async () => row,
+    write: async () => {
+      throw new Error("unexpected write");
+    },
+    search: async () => {
+      throw new Error("unexpected search");
+    },
+  });
+  async function open() {
+    runtime.set(allowed, true);
+    const props = composer.open(screen, { id: "1" }).props(screen);
+    const session = new RecordSession(records, ["1"]);
+    const recovery = await reopen(runtime, props, session);
+    keepCustomerDraft(runtime, props, session);
+    return { session, recovery };
+  }
+  const first = await open();
+  first.session.change({ name: "First" });
+  runtime.set(allowed, false);
+  const second = await open();
+  second.session.change({ name: "Second" });
+  runtime.set(allowed, false);
+  second.recovery!.clearRecovery();
+  const latest = await open();
+  assert.deepEqual(latest.recovery?.outcome, {
+    status: "draft",
+    draft: { ...row, name: "Second" },
+  });
+  latest.recovery!.clearRecovery();
+  assert.equal((await open()).recovery?.outcome, undefined);
+  runtime.dispose();
+  latest.recovery!.clearRecovery();
 });

@@ -5,6 +5,7 @@ import { changeFeed } from "@sincpro/client-framework";
 import {
   localOperation,
   localOperations,
+  RecordActionScope,
   RecordWorkspace,
   routeOperations,
 } from "@sincpro/mobile/records";
@@ -127,4 +128,34 @@ test("a host can transfer approval to a server that updates the read model, with
   assert.equal(session.snapshot().record?.approved, true);
   assert.equal(feed, workspace.changes);
   workspace.dispose();
+});
+
+test("a fresh installment offer clears only its own prior conflict after a new visit", async () => {
+  const { model, feed, rows, ports } = await fixture();
+  const account = new AbortController();
+  const scope = new RecordActionScope(account.signal);
+  const first = new RecordWorkspace(feed, scope);
+  const paymentId = rows.payment.uuid;
+  const original = await model.payments.records.read(paymentId);
+  const updated = await ports.payments.get(paymentId);
+  assert.ok(updated);
+  updated.dues[0].label = "New terms";
+  updated.dues[1].cents += 100;
+  await ports.payments.save(updated);
+  const stale = model.remove(original.dues[0]).offer(original)!;
+  assert.equal(await first.run(stale), false);
+  assert.equal(await first.run(model.remove(original.dues[1]).offer(original)!), false);
+  first.dispose();
+  const next = new RecordWorkspace(feed, scope);
+  const fresh = await model.payments.records.read(paymentId);
+  const offer = model.remove(fresh.dues[0]).offer(fresh)!;
+  assert.match(offer.label, /New terms/);
+  assert.notEqual(stale.confirmation, offer.confirmation);
+  assert.equal(await next.run(offer), true);
+  assert.deepEqual(
+    next.snapshot().problems.map((problem) => problem.actionId),
+    ["remove-1"],
+  );
+  next.dispose();
+  account.abort();
 });
