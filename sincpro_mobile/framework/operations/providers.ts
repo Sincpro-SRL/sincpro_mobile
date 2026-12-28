@@ -6,8 +6,10 @@ import {
   type OperationOptions,
   type OperationTransport,
   type RemoteOperation,
+  SCREENS,
 } from "@sincpro/client-framework";
 
+import { InvalidOperationResponse } from "../../exceptions";
 import { register, verifyContract } from "./contract";
 
 const decodeResponse = Symbol("decodeResponse");
@@ -35,18 +37,6 @@ export function emptyCommandResponse(response: unknown): null {
   throw new TypeError("Expected an empty command response");
 }
 
-export class InvalidOperationResponse extends Error {
-  readonly failureKind: "internal" | "unknown_outcome";
-  constructor(
-    readonly identity: string,
-    write: boolean,
-    cause: unknown,
-  ) {
-    super("Invalid response for " + identity, { cause });
-    this.failureKind = write ? "unknown_outcome" : "internal";
-  }
-}
-
 export interface OperationProvider {
   readonly transport: OperationTransport;
   readonly operations: readonly ProviderOperation[];
@@ -63,7 +53,12 @@ function dispatch(
   for (const { operations, transport } of providers)
     for (const operation of operations)
       register(routes, operation.identity, { operation, transport });
+  const reachable = [...routes.values()].map((route) => route.transport);
+  if (unlisted) reachable.push(unlisted);
+  const traced =
+    reachable.length > 0 && reachable.every((provider) => provider[SCREENS] === true);
   return bindableOperations({
+    ...(traced ? { [SCREENS]: true as const } : {}),
     async call<T>(operation: RemoteOperation, input: unknown, options?: OperationOptions) {
       const route = routes.get(operation.identity);
       const transport = route?.transport ?? unlisted;

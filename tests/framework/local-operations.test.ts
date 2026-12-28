@@ -276,3 +276,19 @@ test("empty answers are accepted only for an explicit empty command response", a
   for (const response of [undefined, [], { status: "refused" }, false, 0, ""])
     assert.throws(() => emptyCommandResponse(response));
 });
+
+test("a router is a screens transport only when every reachable provider already traces screen calls", async () => {
+  const { screensOperations } = await import("@sincpro/client-framework");
+  const plain = localOperations([]);
+  const instrumented = screensOperations(plain);
+  const onlyScreens = composeOperations([
+    { operations: [get, edit], transport: instrumented },
+  ]);
+  assert.equal(screensOperations(onlyScreens), onlyScreens);
+  const mixed = routeOperations(plain, instrumented, [get]);
+  assert.notEqual(screensOperations(mixed), mixed);
+  const all = routeOperations(instrumented, instrumented, [edit]);
+  assert.equal(screensOperations(all), all);
+  const localOnly = routeOperations(instrumented, plain, []);
+  assert.equal(screensOperations(localOnly), localOnly);
+});
