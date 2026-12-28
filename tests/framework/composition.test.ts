@@ -1349,3 +1349,59 @@ test("a successor with local edits defers the conflict read until the draft is c
   successor.dispose();
   account.abort();
 });
+
+test("a list conflict expires the owner's offer and reloads only lists for that entity", async () => {
+  const { view, rows } = catalog("billing.Payment");
+  const owner = new RecordWorkspace();
+  const action = recordAction(view, {
+    id: "remove",
+    label: "Remove",
+    run: () => {
+      throw new StaleAggregate("changed");
+    },
+  });
+  const row = rows.get(0)!;
+  const stale = action.offer(row)!;
+  const release = owner.watchOffers([stale]);
+  const reads: string[] = [];
+  owner.watch(view.entity, () => reads.push("payments"));
+  owner.watch("people.Member", () => reads.push("members"));
+  assert.equal(await owner.run(stale), false);
+  await tick();
+  assert.equal(owner.available(stale), false);
+  assert.equal(owner.available(action.offer(row)!), false);
+  assert.deepEqual(reads, ["payments"]);
+  release();
+  owner.dispose();
+});
+
+test("a scoped conflict preserves key types even though feed invalidations are textual", async () => {
+  const { view, rows } = catalog("billing.Payment");
+  const account = new AbortController();
+  const scope = new RecordActionScope(account.signal);
+  const origin = new RecordWorkspace(undefined, scope);
+  const list = new RecordWorkspace(origin.changes, scope);
+  const action = recordAction(view, {
+    id: "remove",
+    label: "Remove",
+    run: () => {
+      throw new StaleAggregate("changed");
+    },
+  });
+  const numeric = action.offer(rows.get(0)!)!;
+  const textAction = recordAction(
+    { ...view, records: { bus: view.records.bus, key: (row: Row) => String(row.id) } },
+    { id: "remove", label: "Remove", run: () => true },
+  );
+  const text = textAction.offer(rows.get(0)!)!;
+  const release = list.watchOffers([numeric, text]);
+  assert.equal(await origin.run(numeric), false);
+  assert.equal(list.available(numeric), false);
+  assert.equal(list.available(text), true);
+  origin.announce("refresh", [numeric.target]);
+  assert.equal(list.available(text), false);
+  release();
+  list.dispose();
+  origin.dispose();
+  account.abort();
+});

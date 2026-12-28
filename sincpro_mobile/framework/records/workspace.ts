@@ -77,12 +77,12 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
   private readonly editors = new Map<string, Held>();
   private readonly invalid = new Set<Held>();
   private readonly presented = new Map<string, Set<Presentation>>();
-  // ChangeFeed keys are strings. Keep only tokens across unmounts, never rows or offers.
-  private readonly revisions = new Map<string, Map<string, symbol>>();
+  // Preserve typed keys locally. Only a ChangeFeed notification loses the key type.
+  private readonly revisions = new Map<string, Map<RecordKey, symbol>>();
   private readonly rowAt = new WeakMap<object, Map<string, symbol>>();
   private readonly offeredAt = new WeakMap<RecordOffer, Presentation>();
   private readonly savedVersions = new Map<string, number>();
-  private readonly observers = new Map<(change: Change) => void, string>();
+  private readonly observers = new Map<() => void, string>();
   private stop?: () => void;
   private stopConflicts?: () => void;
   private readonly actionOwner = Symbol("workspace");
@@ -142,11 +142,7 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
     this.stopConflicts ??= this.actions.followConflicts(this.actionOwner, (target) => {
       if (this.closed) return;
       void this.editors.get(targetId(target))?.session.invalidate();
-      this.invalidateLists({
-        operation: "conflict",
-        entities: [target.entity],
-        keys: { [target.entity]: [String(target.key)] },
-      });
+      this.invalidateConflict(target);
     });
     this.stop ??= this.changes.follow((change) => {
       for (const item of this.editors.values()) {
@@ -161,12 +157,19 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
           if (this.invalid.delete(item)) void item.session.invalidate();
         });
       }
-      this.invalidateLists(change);
+      this.expireOffers(change);
+      this.reloadLists(change.entities);
     });
   }
-  private invalidateLists(change: Change) {
-    this.expireOffers(change);
-    for (const notify of this.observers.keys()) notify(change);
+  private reloadLists(entities?: readonly string[]) {
+    for (const [notify, entity] of this.observers)
+      if (!entities || entities.includes(entity)) notify();
+  }
+  private invalidateConflict(target: RecordTarget) {
+    if (this.closed) return;
+    this.revisions.get(target.entity)?.delete(target.key);
+    if (this.presented.has(targetId(target))) this.update({});
+    this.reloadLists([target.entity]);
   }
 
   private revisionFor({ entity, key }: RecordTarget) {
@@ -175,9 +178,8 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
       keys = new Map();
       this.revisions.set(entity, keys);
     }
-    const id = String(key);
-    const revision = keys.get(id) ?? Symbol();
-    keys.set(id, revision);
+    const revision = keys.get(key) ?? Symbol();
+    keys.set(key, revision);
     return revision;
   }
 
@@ -195,7 +197,13 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
         if (!keys?.length) this.revisions.delete(entity);
         else {
           const revisions = this.revisions.get(entity);
-          for (const key of keys) revisions?.delete(key);
+          if (!revisions) continue;
+          for (const key of keys) {
+            revisions.delete(key);
+            const numeric = Number(key);
+            if (Number.isFinite(numeric) && String(numeric) === key)
+              revisions.delete(numeric);
+          }
         }
       }
     for (const active of this.presented.values()) {
@@ -247,8 +255,8 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
     this.listen();
     let active = true,
       queued = false;
-    const listener = (change: Change) => {
-      if (!change.entities.includes(entity) || queued) return;
+    const listener = () => {
+      if (queued) return;
       queued = true;
       queueMicrotask(() => {
         queued = false;
@@ -392,8 +400,7 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
     if (this.closed) return;
     this.expireOffers();
     for (const item of this.editors.values()) void item.session.invalidate();
-    for (const [notify, entity] of this.observers)
-      notify({ operation: "refresh", entities: [entity], keys: {} });
+    this.reloadLists();
   }
   async request(go: Transition) {
     if (
@@ -456,7 +463,7 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
       editor = held?.session.snapshot(),
       presentation = this.offeredAt.get(offer),
       seen = this.rowAt.get(offer.subject)?.get(id),
-      revision = this.revisions.get(offer.target.entity)?.get(String(offer.target.key)),
+      revision = this.revisions.get(offer.target.entity)?.get(offer.target.key),
       saved = this.savedVersions.get(id),
       version = numericVersion(offer.subject);
     return (
@@ -485,12 +492,14 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
     if (!this.available(offer)) return false;
     const id = targetId(offer.target);
     const origin = this.editors.get(id);
+    const fromList = this.offeredAt.has(offer);
     return this.actions.run(
       this.actionOwner,
       offer,
       (affected) => this.publish(offer.id, affected),
       () => {
         if (origin && this.editors.get(id) === origin) void origin.session.invalidate();
+        if (fromList || this.presented.has(id)) this.invalidateConflict(offer.target);
       },
     );
   }
