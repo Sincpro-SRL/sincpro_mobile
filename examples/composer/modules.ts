@@ -4,9 +4,23 @@ import {
   extensionPoint,
   type MobileComposer,
   type MobileModule,
+  type MobileRuntime,
   type ScreenProps,
 } from "@sincpro/mobile/composer";
+import { RecordActionScope } from "@sincpro/mobile/records";
 import type { ComponentType } from "react";
+
+const scopes = defineState("billing.actions", () => new Map<string, RecordActionScope>());
+
+export function paymentActions(runtime: MobileRuntime, paymentId: string) {
+  const payments = runtime.get(scopes);
+  let scope = payments.get(paymentId);
+  if (!scope) {
+    scope = new RecordActionScope(runtime.signal);
+    payments.set(paymentId, scope);
+  }
+  return scope;
+}
 
 type PaymentParams = { id: string };
 export const payment = defineScreen<PaymentParams>("billing.payment", {

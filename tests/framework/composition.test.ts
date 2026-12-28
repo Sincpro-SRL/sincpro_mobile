@@ -12,16 +12,24 @@ import {
   toggled,
 } from "@sincpro/client-framework";
 import { type Criteria, fromRows, type Page, resource } from "@sincpro/criteria";
+import {
+  createMobileComposer,
+  createRuntime,
+  defineScreen,
+  defineState,
+} from "@sincpro/mobile/composer";
 import { StaleAggregate } from "@sincpro/mobile/exceptions";
 import {
   actionMenu,
   defineRecords,
   recordAction,
+  RecordActionScope,
   recordPoint,
   recordView,
   RecordWorkspace,
   selectionKeys,
 } from "@sincpro/mobile/records";
+import { memoryRouter } from "@sincpro/mobile/testing";
 
 type Row = { id: number; name: string; version: number };
 class Read extends Command<Row> {
@@ -1121,4 +1129,152 @@ test("a committed row still expires on a later notice after its editor unmounts"
   w.announce("changed", [view.target(0)]);
   assert.equal(w.available(action.offer(accepted)!), false);
   w.dispose();
+});
+
+for (const outcome of ["success", "failure", "before regrant", "logout"] as const) {
+  test(`a revoked payment retains the action lock and outcome within its own flow: ${outcome}`, async () => {
+    const runtime = createRuntime();
+    const enabled = defineState("allowed", () => true);
+    const screen = defineScreen<number>("payment", { allowed: (r) => r.get(enabled) });
+    const composer = createMobileComposer({
+      router: memoryRouter(),
+      runtime,
+      modules: [{ id: "billing", screens: [screen.bind()] }],
+    });
+    const { view, rows } = catalog("billing.Payment");
+    const scope = new RecordActionScope(runtime.signal);
+    function open() {
+      const visit = composer.open(screen, 0);
+      const workspace = new RecordWorkspace(runtime.changes, scope);
+      visit.signal.addEventListener("abort", () => workspace.dispose());
+      return workspace;
+    }
+    const first = open();
+    const pending = Promise.withResolvers<void>();
+    let attempts = 0;
+    const action = recordAction(view, {
+      id: "approve",
+      label: "Approve",
+      run: () => (++attempts === 1 ? pending.promise : undefined),
+      affects: () => [view.target(0)],
+    });
+    const offer = action.offer(rows.get(0)!)!;
+    const result = first.run(offer);
+    runtime.set(enabled, false);
+    assert.equal(first.available(offer), false);
+    if (outcome === "before regrant") {
+      pending.reject(new StaleAggregate("changed"));
+      assert.equal(await result, false);
+    }
+    runtime.set(enabled, true);
+    const next = open();
+    const reader = await next.open(view, 0);
+    const unrelated = new RecordWorkspace(runtime.changes);
+    assert.equal(unrelated.available(offer), true);
+    unrelated.dispose();
+    if (outcome !== "before regrant") {
+      assert.equal(next.snapshot().running.length, 1);
+      assert.equal(await next.run(offer), false);
+      assert.equal(next.available(action.offer(rows.get(1)!)!), true);
+      assert.equal(await next.request(() => assert.fail("still running")), false);
+      assert.equal(attempts, 1);
+      if (outcome === "logout") {
+        runtime.dispose();
+        pending.reject(new Error("late"));
+        assert.equal(await result, false);
+        assert.equal(scope.snapshot().problems.length, 0);
+        assert.equal(scope.snapshot().running.length, 0);
+        return;
+      }
+      if (outcome === "success") {
+        rows.set(0, { ...rows.get(0)!, version: 2 });
+        pending.resolve();
+        assert.equal(await result, true);
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(reader.snapshot().record?.version, 2);
+        assert.equal(next.snapshot().problem, undefined);
+      } else {
+        pending.reject(new StaleAggregate("changed"));
+        assert.equal(await result, false);
+      }
+    }
+    assert.deepEqual(next.snapshot().running, []);
+    if (outcome !== "success") {
+      assert.equal(next.snapshot().problem?.failure.kind, "conflict");
+      assert.equal(next.snapshot().problem?.error, undefined);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(await next.run(offer), true);
+      assert.equal(next.snapshot().problem, undefined);
+      assert.equal(attempts, 2);
+    }
+    runtime.dispose();
+  });
+}
+
+test("disposing a revoked view detaches its observers and forbids clearing the new view's feedback", async () => {
+  const account = new AbortController();
+  const scope = new RecordActionScope(account.signal);
+  const first = new RecordWorkspace(undefined, scope);
+  const second = new RecordWorkspace(first.changes, scope);
+  const { view, rows } = catalog("billing.Payment");
+  const action = recordAction(view, {
+    id: "approve",
+    label: "Approve",
+    run: () => {
+      throw new Error("offline");
+    },
+  });
+  let late = 0;
+  first.subscribe(() => late++);
+  first.dispose();
+  const changes: number[] = [];
+  second.subscribe(() => changes.push(second.snapshot().running.length));
+  assert.equal(await second.run(action.offer(rows.get(1)!)!), false);
+  assert.equal(late, 0);
+  assert.equal(first.snapshot().problem, undefined);
+  assert.equal(changes[0], 1);
+  assert.equal(changes.at(-1), 0);
+  first.clearProblem();
+  assert.equal(second.snapshot().problem?.actionId, "approve");
+  account.abort();
+  assert.deepEqual(second.snapshot().problems, []);
+  assert.equal(await second.run(action.offer(rows.get(0)!)!), false);
+  second.dispose();
+});
+
+test("the imperative API releases the target even if the last snapshot was taken while busy", async () => {
+  const { view, rows } = catalog("billing.Payment");
+  const workspace = new RecordWorkspace();
+  const action = recordAction(view, { id: "send", label: "Send", run: () => true });
+  const offer = action.offer(rows.get(0)!)!;
+  const result = workspace.run(offer);
+  const busy = workspace.snapshot();
+  assert.equal(busy.running.length, 1);
+  assert.equal(await result, true);
+  assert.equal(workspace.available(offer), true);
+  assert.equal(workspace.available(offer, busy), false);
+  workspace.dispose();
+});
+
+test("a successful command after account disposal does not notify a reused feed", async () => {
+  const account = new AbortController();
+  const scope = new RecordActionScope(account.signal);
+  const workspace = new RecordWorkspace(undefined, scope);
+  const { view, rows } = catalog("billing.Payment");
+  const done = Promise.withResolvers<void>();
+  const action = recordAction(view, {
+    id: "approve",
+    label: "Approve",
+    run: () => done.promise,
+    affects: (row) => [view.target(row.id)],
+  });
+  let changes = 0;
+  const off = workspace.changes.follow(() => changes++);
+  const result = workspace.run(action.offer(rows.get(0)!)!);
+  workspace.dispose();
+  account.abort();
+  done.resolve();
+  assert.equal(await result, true);
+  assert.equal(changes, 0);
+  off();
 });

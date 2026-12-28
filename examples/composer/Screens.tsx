@@ -14,7 +14,15 @@ import { View } from "react-native";
 
 import { Collection } from "../collections/Collections";
 import { amount, type collections } from "../collections/model";
-import { billing, devices, payment, printerChoice, printing, receiptTools } from "./modules";
+import {
+  billing,
+  devices,
+  payment,
+  paymentActions,
+  printerChoice,
+  printing,
+  receiptTools,
+} from "./modules";
 
 const printers = [
   { id: "truck", label: "Móvil · Vehículo 12" },
@@ -43,6 +51,7 @@ export function receiptModules(model: ReturnType<typeof collections>) {
     const runtime = useRuntime();
     return (
       <Collection
+        actionScope={paymentActions(runtime, params.id)}
         feed={runtime.changes}
         model={model}
         onBack={cancel}

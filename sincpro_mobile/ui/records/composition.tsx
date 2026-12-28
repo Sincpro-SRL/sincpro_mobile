@@ -4,6 +4,7 @@ import {
   actionMenu,
   offerId,
   type RecordAction,
+  type RecordActionScope,
   type RecordDelivery,
   type RecordKey,
   type RecordOffer,
@@ -34,8 +35,8 @@ import { Keyboard, View } from "react-native";
 import { useListing } from "./hooks";
 import type { RecordFields } from "./RecordScreen";
 
-export function useRecordWorkspace(feed?: ChangeFeed) {
-  const workspace = useMemo(() => new RecordWorkspace(feed), [feed]);
+export function useRecordWorkspace(feed?: ChangeFeed, actions?: RecordActionScope) {
+  const workspace = useMemo(() => new RecordWorkspace(feed, actions), [feed, actions]);
   useEffect(() => workspace.retain(), [workspace]);
   return workspace;
 }

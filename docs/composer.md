@@ -97,64 +97,34 @@ El [adaptador de rutas por archivo](../examples/composer/routes.ts) ejemplifica 
 3. En un editor interceptar la salida antes de quitar la ruta y usar `workspace.request(() => visit.cancel())`. El guard resuelve borradores según la [guía de fichas](composition.md). Una salida ya autorizada no debe volver a interceptarse. Si el host ya retiró la visita, llamar una sola vez a `visit.removed()` para cancelar el resultado sin pedir otro retroceso. Perder el foco o desmontar un componente temporalmente no implica retirar su ruta.
 4. Para un flujo que sobreviva al cierre de la app guardar el estado de negocio y reabrir por referencia. El compositor no persiste promesas ni descarga paquetes de terceros.
 
+## Revocación durante una acción
+
+Para una ficha que puede perder acceso durante un cobro, crear un `RecordActionScope(runtime.signal)` por pago y cuenta. Reutilizar esa instancia al volver a abrir el mismo pago. Cada visita sigue creando su propio workspace. El ejemplo de [cobranza](../examples/composer/modules.ts) mantiene un mapa de ámbitos por id durante la sesión y [lo entrega a la ficha](../examples/composer/Screens.tsx).
+
+```ts
+import type { MobileRuntime } from "@sincpro/mobile/composer";
+import { RecordActionScope, RecordWorkspace } from "@sincpro/mobile/records";
+
+export function paymentFlow(runtime: MobileRuntime) {
+  const actions = new RecordActionScope(runtime.signal);
+  return () => new RecordWorkspace(runtime.changes, actions);
+}
+```
+
+Llamar una vez a `paymentFlow` por flujo y conservar la función fuera de la vista. En React pasar el mismo ámbito como segundo argumento de `useRecordWorkspace(runtime.changes, actions)`. Omitirlo conserva el seguimiento local de cada pantalla. Al salir, liberar el workspace imperativo con `dispose()`. El hook lo libera al desmontar.
+
+- Mientras corre `workspace.run`, el bloqueo por entidad y clave alcanza a todas las visitas del ámbito. Un éxito publica los cambios en el feed original mientras la cuenta siga activa. Los servicios que anuncian sus propias escrituras deben compartir ese feed.
+- Un fallo queda en `workspace.snapshot().problems` aunque la acción termine sin pantalla abierta. El banner integrado permite descartarlo. Un reintento exitoso de la misma acción lo retira. Conservar la definición de `recordAction` para mantener su identidad entre visitas. Verificar un resultado incierto con el servicio antes de reintentar.
+- Compartir un ámbito solo entre vistas autorizadas a ver los mismos avisos. Conserva la clave, el grupo, la etiqueta y la clasificación del fallo. Evitar datos sensibles en esos campos. Omite el error crudo y el detalle del servidor. Cerrar la cuenta borra bloqueos y avisos. La revocación de una visita no cancela un Command ya enviado.
+- Para sobrevivir al cierre del proceso, usar una clave de idempotencia y [entrega durable](composition.md). El ámbito vive en memoria.
+
 ## Revocación con un editor abierto
 
 La pérdida de acceso cierra la vista incluso con cambios pendientes. Si la política de la app permite recuperar borradores durante esa misma sesión, registrar `onRevoke` desde la pantalla. El callback se ejecuta de forma síncrona antes de abortar la visita. Devolver la función de desuscripción desde el efecto de React. El cierre normal y `runtime.dispose()` omiten esta recuperación. Si la política requiere eliminar los datos al revocar el acceso, omitir el callback.
 
 Si ya empezó una escritura, conservar el resultado de `session.captureDraft` fuera de la pantalla. La proyección copia en ese instante únicamente los campos autorizados. La promesa queda asociada al intento en curso aunque se desmonte el editor o se inicie otro guardado. Usar la señal del runtime de la cuenta. La señal de la visita se cancela al cerrar la vista y perdería precisamente la recuperación que se necesita.
 
-```ts
-import { defineState, type MobileRuntime, type ScreenProps } from "@sincpro/mobile/composer";
-import type { DraftRecovery, RecordSession } from "@sincpro/mobile/records";
-
-type Customer = { id: string; version: number; name: string };
-type Edit = { name: string };
-const drafts = defineState<ReadonlyMap<string, DraftRecovery<Customer>>>(
-  "customers.drafts",
-  () => new Map(),
-);
-
-export function keepCustomerDraft(
-  runtime: MobileRuntime,
-  props: ScreenProps<{ id: string }>,
-  session: RecordSession<Customer, string, Edit>,
-) {
-  return props.onRevoke(() => {
-    const id = props.params.id;
-    const state = session.snapshot();
-    if (!state.dirty || state.key !== id) return;
-    const recovery = session.captureDraft(
-      (record, edit) => ({ id: record.id, version: record.version, name: edit.name }),
-      runtime.signal,
-    );
-    runtime.update(drafts, (current) => new Map(current).set(id, recovery));
-  });
-}
-
-export async function reopen(
-  runtime: MobileRuntime,
-  props: ScreenProps<{ id: string }>,
-  session: RecordSession<Customer, string, Edit>,
-) {
-  const id = props.params.id;
-  const pending = runtime.get(drafts).get(id);
-  const outcome = await pending;
-  if (
-    runtime.signal.aborted ||
-    props.signal.aborted ||
-    runtime.get(drafts).get(id) !== pending
-  )
-    return;
-  if (!(await session.open(id))) return;
-  if (
-    runtime.signal.aborted ||
-    props.signal.aborted ||
-    runtime.get(drafts).get(id) !== pending
-  )
-    return;
-  return { current: session.snapshot().record, outcome };
-}
-```
+El [ejemplo ejecutable de recuperación](../examples/composer/recovery.ts) incluye `keepCustomerDraft` y `reopen`. Durante `session.open(id)`, el cierre de la visita o de la cuenta llama a `session.leave()`. Así se aborta la señal que recibe el adaptador de lectura. El bloque `finally` retira ambos listeners incluso en caso de error. Los adaptadores deben respetar la señal para interrumpir el trabajo subyacente. Una respuesta tardía se descarta.
 
 Usar una sesión nueva al reabrir. Si se usa `useRecordBlock`, esperar la recuperación en el contenedor antes de montar al hijo que inicia la lectura. Comprobar acceso y versión tras la espera. No volver a ejecutar el guardado automáticamente.
 
