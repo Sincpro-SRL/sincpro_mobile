@@ -11,7 +11,7 @@ export class CommandResendEvent extends Command<void> {
 /**
  * Sends one message again:
  * 1. A set-aside one goes back to wait, once per failure.
- * Final: any other is stored anew — a new message with the same name and values, in the same
+ * Final: only a delivered message is stored anew — a new message with the same name and values, in the same
  *    flow, caused by the first one — and delivered.
  */
 @commonBoundedContext.feature(CommandResendEvent)
@@ -20,11 +20,15 @@ export class ResendEvent extends Feature<CommandResendEvent, void> {
     const { record } = command;
     this.span.set({ "event.id": record.id, "event.name": record.name });
     if (record.state === "set_aside") await this.sendBack(record);
-    else await this.storeAgain(record);
+    else if (record.state === "delivered") {
+      const [current] = await this.eventStore.byIds([record.id]);
+      if (current?.state === "delivered" && current.settledAt === record.settledAt)
+        await this.storeAgain(current);
+    }
   }
 
   private async sendBack(record: EventRecord): Promise<void> {
-    const moved = await this.eventStore.retry([record.id]);
+    const moved = await this.eventStore.retry([record]);
     if (moved > 0) void this.eventDelivery.drain();
   }
 

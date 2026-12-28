@@ -3,13 +3,14 @@ import type { EventRecord } from "@sincpro/mobile/domain/events";
 import { ActivityStrip } from "@sincpro/mobile/ui/activity/ActivityStrip";
 import EventTimelineItem from "@sincpro/mobile/ui/components/molecules/EventTimelineItem";
 import DeadLetterQueueRow from "@sincpro/mobile/ui/components/organisms/DeadLetterQueueRow";
+import { EventActionSheet } from "@sincpro/mobile/ui/components/organisms/EventActionSheet";
 import EventRow from "@sincpro/mobile/ui/components/organisms/EventRow";
 import { EventListHeader } from "@sincpro/mobile/ui/events/event-query-controls";
 import { useEventQuery } from "@sincpro/mobile/ui/events/use-event-query";
 import { Typography } from "@sincpro/mobile-ui/Typography";
 import { ListViewV2 } from "@sincpro/mobile-ui/views/ListViewV2";
 import type { Meta, StoryObj } from "@storybook/react-native";
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { View } from "react-native";
 
 const ERROR_LIMIT = 150;
@@ -367,4 +368,53 @@ export const ColaMuerta: Story = {
       />
     </View>
   ),
+};
+
+function ReviewDelivery() {
+  const [selected, select] = useState<EventRecord | null>(null);
+  const rows = useMemo(
+    () => [
+      sampleEvent({
+        name: "shipping.confirm",
+        label: "Confirmación del envío",
+        kind: "command",
+        state: "set_aside",
+        attempts: 1,
+        failures: [
+          {
+            boundedContext: "shipping",
+            kind: "unknown_outcome",
+            reason: "INVALID_OPERATION_RESPONSE",
+            message: "Invalid response",
+          },
+        ],
+      }),
+      sampleEvent({
+        name: "shipping.receipt",
+        label: "Impresión del recibo",
+        state: "set_aside",
+        attempts: 1,
+        error: "Impresora sin conexión",
+      }),
+    ],
+    [],
+  );
+  return (
+    <View>
+      {rows.map((row) => (
+        <DeadLetterQueueRow item={row} key={row.id} onOpen={select} />
+      ))}
+      <EventActionSheet
+        event={selected}
+        onClose={() => select(null)}
+        onRetry={() => select(null)}
+        showTechnical={false}
+        visible={!!selected}
+      />
+    </View>
+  );
+}
+
+export const VerificarEntrega: Story = {
+  render: () => <ReviewDelivery />,
 };

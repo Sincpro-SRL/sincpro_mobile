@@ -292,3 +292,21 @@ test("a router is a screens transport only when every reachable provider already
   const localOnly = routeOperations(instrumented, plain, []);
   assert.equal(screensOperations(localOnly), localOnly);
 });
+
+test("screen instrumentation covers validation after an instrumented provider returns", async () => {
+  const { screensOperations } = await import("@sincpro/client-framework");
+  const transport = screensOperations(localOperations([localOperation(get, () => "bad")]));
+  const decoded = composeOperations([
+    {
+      transport,
+      operations: [
+        withResponseDecoder(get, () => {
+          throw new Error("malformed");
+        }),
+      ],
+    },
+  ]);
+  const screen = screensOperations(decoded);
+  assert.notEqual(screen, decoded);
+  await assert.rejects(apiOf({ get }, screen).get({ id: 7 }), /Invalid response/);
+});

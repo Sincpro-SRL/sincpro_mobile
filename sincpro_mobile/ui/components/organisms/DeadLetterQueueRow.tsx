@@ -1,4 +1,4 @@
-import type { EventRecord } from "@sincpro/mobile/domain/events";
+import { type EventRecord, requiresReconciliation } from "@sincpro/mobile/domain/events";
 import { Display } from "@sincpro/mobile-ui/Display";
 import { Pressable } from "@sincpro/mobile-ui/primitives/Pressable";
 import { useTheme } from "@sincpro/mobile-ui/theme";
@@ -42,7 +42,9 @@ function DeadLetterQueueRow({ item, title, onOpen }: DeadLetterQueueRowProps) {
             numberOfLines={1}
             variant="caption"
           >
-            {item.error || attemptsLabel}
+            {requiresReconciliation(item.failures)
+              ? "Resultado por verificar"
+              : item.error || attemptsLabel}
           </Typography.Text>
         </View>
         <Typography.Text className="text-text-tertiary" variant="caption">

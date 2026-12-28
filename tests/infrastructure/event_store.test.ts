@@ -207,3 +207,76 @@ test("retention deletes only delivered messages published before the cutoff", as
     ["delivered-new", "failed-old", "pending-old"],
   );
 });
+
+test("a stale retry cannot reopen a later failure on the same message", async () => {
+  const { commonBoundedContext, CommandRetryEvents, CommandResendEvent } =
+    await import("@sincpro/mobile/services");
+  const original = message("shipment", {
+    state: "set_aside",
+    failures: [
+      { boundedContext: "shipping", kind: "unavailable", reason: "DOWN", message: "down" },
+    ],
+  });
+  await eventStore.add(original);
+  const [reviewed] = await eventStore.byIds(["shipment"]);
+  await eventStore.save({
+    ...original,
+    failures: [
+      {
+        boundedContext: "shipping",
+        kind: "invalid",
+        reason: "BAD_INPUT",
+        message: "invalid",
+      },
+    ],
+  });
+  assert.equal(await commonBoundedContext.execute(new CommandRetryEvents([reviewed])), 0);
+  await commonBoundedContext.execute(new CommandResendEvent(reviewed));
+  const [current] = await eventStore.byIds(["shipment"]);
+  assert.equal(current.state, "set_aside");
+  assert.equal(await eventStore.retry([current]), 1);
+});
+
+test("manual recovery cannot replay an ambiguous write or copy its old pending selection", async () => {
+  const { commonBoundedContext, CommandRetryEvents, CommandResendEvent } =
+    await import("@sincpro/mobile/services");
+  const original = message("payment", { kind: "command" });
+  await eventStore.add(original);
+  const [pending] = await eventStore.byIds(["payment"]);
+  await eventStore.save({
+    ...original,
+    state: "set_aside",
+    failures: [
+      {
+        boundedContext: "payments",
+        kind: "unknown_outcome",
+        reason: "INVALID_OPERATION_RESPONSE",
+        message: "invalid response",
+      },
+    ],
+  });
+  const [held] = await eventStore.byIds(["payment"]);
+  await commonBoundedContext.execute(new CommandResendEvent(pending));
+  assert.equal(await eventStore.count(), 1);
+  assert.equal(await commonBoundedContext.execute(new CommandRetryEvents([held])), 0);
+  await commonBoundedContext.execute(new CommandResendEvent(held));
+  assert.equal(await eventStore.retry(["payment"]), 0);
+  assert.deepEqual(await eventStore.byIds(["payment"]), [held]);
+});
+
+test("only a delivered message can be copied as a fresh delivery", async () => {
+  const { commonBoundedContext, CommandResendEvent } =
+    await import("@sincpro/mobile/services");
+  const original = message("receipt");
+  await eventStore.add(original);
+  const [pending] = await eventStore.byIds(["receipt"]);
+  await commonBoundedContext.execute(new CommandResendEvent(pending));
+  assert.equal(await eventStore.count(), 1);
+  await eventStore.save({ ...original, state: "delivered" });
+  const [delivered] = await eventStore.byIds(["receipt"]);
+  await commonBoundedContext.execute(new CommandResendEvent(delivered));
+  const rows = (await eventStore.search()).rows;
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].causationId, delivered.id);
+  assert.deepEqual(rows[0].payload, delivered.payload);
+});

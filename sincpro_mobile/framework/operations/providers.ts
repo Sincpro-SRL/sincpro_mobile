@@ -53,10 +53,13 @@ function dispatch(
   for (const { operations, transport } of providers)
     for (const operation of operations)
       register(routes, operation.identity, { operation, transport });
-  const reachable = [...routes.values()].map((route) => route.transport);
-  if (unlisted) reachable.push(unlisted);
+  const publishedRoutes = [...routes.values()];
   const traced =
-    reachable.length > 0 && reachable.every((provider) => provider[SCREENS] === true);
+    (routes.size > 0 || unlisted !== undefined) &&
+    (!unlisted || unlisted[SCREENS] === true) &&
+    publishedRoutes.every(
+      ({ operation, transport }) => transport[SCREENS] === true && !operation[decodeResponse],
+    );
   return bindableOperations({
     ...(traced ? { [SCREENS]: true as const } : {}),
     async call<T>(operation: RemoteOperation, input: unknown, options?: OperationOptions) {

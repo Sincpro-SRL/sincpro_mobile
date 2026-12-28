@@ -1,4 +1,5 @@
 import type { StoredState } from "@sincpro/client-framework";
+import { type EventRecord, requiresReconciliation } from "@sincpro/mobile/domain/events";
 import type { IconName } from "@sincpro/mobile-ui/Display";
 
 export function eventStatusIcon(state: StoredState): IconName {
@@ -14,7 +15,11 @@ export function eventStatusIcon(state: StoredState): IconName {
   }
 }
 
-export function eventStatusLabel(state: StoredState): string {
+export function eventStatusLabel(
+  state: StoredState,
+  failures: EventRecord["failures"] = [],
+): string {
+  if (state === "set_aside" && requiresReconciliation(failures)) return "Por verificar";
   switch (state) {
     case "delivered":
       return "Entregado";

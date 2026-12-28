@@ -30,9 +30,9 @@ import {
   InternetIsDownEvent,
   InternetIsUpEvent,
   labelOf,
+  requiresReconciliation,
   showsDelivery,
 } from "@sincpro/mobile/domain/events";
-import { InvalidOperationResponse } from "@sincpro/mobile/exceptions";
 import { storedMessageOf } from "@sincpro/mobile/infrastructure/events/stored";
 import {
   type ActivityStatus,
@@ -223,14 +223,7 @@ class EventDelivery implements MessageQueue {
         },
         verdict: (delivery) => {
           const failures = delivery.errors.map(failureOf);
-          if (
-            failures.some(
-              (failure) =>
-                failure.kind === "unknown_outcome" &&
-                failure.reason === InvalidOperationResponse.reason,
-            )
-          )
-            return { settlement: "set_aside" };
+          if (requiresReconciliation(failures)) return { settlement: "set_aside" };
           if (
             failures.some((failure) => failure.reason === NETWORK_DOWN) &&
             delivery.attempts < delivery.policy.maxAttempts

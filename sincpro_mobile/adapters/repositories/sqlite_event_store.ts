@@ -20,7 +20,12 @@ import {
 import { fold } from "@sincpro/criteria/engine";
 import { type CriteriaSqlTarget } from "@sincpro/mobile/domain/database/criteria_sql";
 import { type SqlParam } from "@sincpro/mobile/domain/database/sql";
-import { type EventRecord, labelOf, textOf } from "@sincpro/mobile/domain/events";
+import {
+  type EventRecord,
+  labelOf,
+  requiresReconciliation,
+  textOf,
+} from "@sincpro/mobile/domain/events";
 import { ECommonRepository } from "@sincpro/mobile/domain/repositories/catalog";
 import { DATABASE_TABLES } from "@sincpro/mobile/entrypoints/db/migrations";
 import { DBCursor } from "@sincpro/mobile/infrastructure/database";
@@ -282,25 +287,45 @@ export class SqliteEventStore implements MessageStore {
    * second retry of the same failure (a double tap) finds nothing —, with their attempts from
    * zero and the parties that failed no longer counted as reached. Answers how many moved.
    */
-  async retry(ids: readonly string[]): Promise<number> {
+  async retry(selection: readonly string[] | readonly EventRecord[]): Promise<number> {
+    if (!selection.length) return 0;
+    const selected = new Map<string, EventRecord | undefined>();
+    for (const item of selection) {
+      if (typeof item === "string") selected.set(item, undefined);
+      else selected.set(item.id, item);
+    }
+    const rows = await DBCursor.getAllAsync<EventRow>(
+      `SELECT ${COLUMNS} FROM ${this.table}
+       WHERE state = 'set_aside' AND id IN (${placeholders(selected.size)}) ORDER BY seq ASC`,
+      ...selected.keys(),
+    );
     let moved = 0;
-    for (const record of await this.byIds(ids)) {
-      if (record.state !== "set_aside") continue;
+    for (const row of rows) {
+      const record = this.record(row);
+      if (requiresReconciliation(record.failures)) continue;
+      const reviewed = selected.get(record.id);
+      if (
+        reviewed &&
+        (reviewed.state !== "set_aside" ||
+          reviewed.settledAt !== record.settledAt ||
+          reviewed.attempts !== record.attempts ||
+          JSON.stringify(reviewed.failures) !== JSON.stringify(record.failures))
+      )
+        continue;
       const failed = new Set(record.failures.map((failure) => failure.boundedContext));
-      const row = await DBCursor.getFirstAsync<{ reached: string }>(
-        `SELECT reached FROM ${this.table} WHERE id = ?`,
-        record.id,
-      );
-      const reached = parsed<string[]>(row?.reached ?? null, []).filter(
-        (party) => !failed.has(party),
-      );
+      const reached = parsed<string[]>(row.reached, []).filter((party) => !failed.has(party));
       const result = await DBCursor.mutateDatabase(
         `UPDATE ${this.table}
          SET state = 'pending', attempts = 0, retry_at = NULL, failures = '[]', reached = ?,
              settled_at = NULL
-         WHERE id = ? AND state = 'set_aside'`,
+         WHERE id = ? AND state = 'set_aside' AND settled_at IS ? AND attempts = ?
+           AND failures = ? AND reached = ?`,
         JSON.stringify(reached),
         record.id,
+        row.settled_at,
+        row.attempts,
+        row.failures,
+        row.reached,
       );
       moved += result.changes;
       if (result.changes)

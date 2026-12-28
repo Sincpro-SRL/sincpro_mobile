@@ -5,6 +5,7 @@ import type {
   MessageKind,
   StoredState,
 } from "@sincpro/client-framework";
+import { InvalidOperationResponse } from "@sincpro/mobile/exceptions";
 
 import { type LabelText, textOf } from "./label";
 
@@ -136,3 +137,14 @@ export type EventRecord = {
   /** What a Command answered, once delivered; `null` for an event. */
   readonly answer: JsonValue | null;
 };
+
+/** A provider completed the write but its answer could not be verified. */
+export function requiresReconciliation(
+  failures: readonly Pick<DeliveryFailure, "kind" | "reason">[],
+): boolean {
+  return failures.some(
+    (failure) =>
+      failure.kind === "unknown_outcome" &&
+      failure.reason === InvalidOperationResponse.reason,
+  );
+}

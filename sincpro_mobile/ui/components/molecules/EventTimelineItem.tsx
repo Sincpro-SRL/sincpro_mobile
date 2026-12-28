@@ -76,7 +76,7 @@ function EventTimelineItem({ event, isLast = false, onOpen }: EventTimelineItemP
           />
         </View>
         <Typography.Text className="text-text-secondary" variant="caption">
-          {`${eventStatusLabel(event.state)} · ${attempts}`}
+          {`${eventStatusLabel(event.state, event.failures)} · ${attempts}`}
         </Typography.Text>
       </Pressable>
     </View>
