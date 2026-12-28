@@ -19,6 +19,7 @@ import {
 import {
   localOperation,
   localOperations,
+  type RecordAction,
   recordAction,
   recordsFromService,
   recordView,
@@ -245,6 +246,7 @@ export function collections(
 ) {
   const bus = paymentActions(transport);
   const payment = payments.view(transport);
+  const removals = new Map<string, RecordAction<Payment>>();
   return {
     members: members.view(transport),
     accounts: accounts.view(transport),
@@ -260,17 +262,24 @@ export function collections(
       bus,
       command: (r) => new CommandApprovePayment({ id: r.uuid, version: r.version }),
     }),
-    remove: (due: Due) =>
-      recordAction(payment, {
-        id: "remove-" + due.id,
-        label: "Quitar " + due.label,
+    remove({ id }: Due) {
+      const existing = removals.get(id);
+      if (existing) return existing;
+      const installment = (row: Payment) => row.dues.find((due) => due.id === id);
+      const action = recordAction(payment, {
+        id: "remove-" + id,
+        label: (row) => "Quitar " + installment(row)!.label,
         danger: true,
-        when: (r) => !r.approved && r.dues.includes(due),
-        confirm: (r) => "El nuevo total será " + amount(r.total() - due.cents),
+        when: (row) => !row.approved && installment(row) !== undefined,
+        confirm: (row) =>
+          "El nuevo total será " + amount(row.total() - installment(row)!.cents),
         bus,
-        command: (r) =>
-          new CommandRemoveDue({ id: r.uuid, version: r.version, dueId: due.id }),
-      }),
+        command: (row) =>
+          new CommandRemoveDue({ id: row.uuid, version: row.version, dueId: id }),
+      });
+      removals.set(id, action);
+      return action;
+    },
   };
 }
 

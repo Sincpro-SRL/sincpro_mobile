@@ -1,6 +1,11 @@
 import type { ChangeFeed } from "@sincpro/client-framework";
 import { fromRows, type Resource, resource } from "@sincpro/criteria";
-import { recordAction, recordPoint, type RecordWorkspace } from "@sincpro/mobile/records";
+import {
+  recordAction,
+  type RecordActionScope,
+  recordPoint,
+  type RecordWorkspace,
+} from "@sincpro/mobile/records";
 import {
   type RecordBlock,
   RecordScreen,
@@ -67,6 +72,7 @@ function Dues({
 }
 
 export function Collection({
+  actionScope,
   model,
   feed,
   entry = "payment",
@@ -75,11 +81,12 @@ export function Collection({
   onSeeAll,
   online,
 }: Common & {
+  actionScope?: RecordActionScope;
   paymentId: string;
   entry?: "payment" | "member";
   onSeeAll?: (source: Resource<Due>) => void;
 }) {
-  const workspace = useRecordWorkspace(feed);
+  const workspace = useRecordWorkspace(feed, actionScope);
   useEffect(() => workspace.setOnline(online), [workspace, online]);
   const payment = useRecordBlock(workspace, model.payments, paymentId);
   const member = useRecordBlock(workspace, model.members, payment.state?.record?.memberId);

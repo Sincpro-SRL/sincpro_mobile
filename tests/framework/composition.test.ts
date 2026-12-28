@@ -12,16 +12,24 @@ import {
   toggled,
 } from "@sincpro/client-framework";
 import { type Criteria, fromRows, type Page, resource } from "@sincpro/criteria";
+import {
+  createMobileComposer,
+  createRuntime,
+  defineScreen,
+  defineState,
+} from "@sincpro/mobile/composer";
 import { StaleAggregate } from "@sincpro/mobile/exceptions";
 import {
   actionMenu,
   defineRecords,
   recordAction,
+  RecordActionScope,
   recordPoint,
   recordView,
   RecordWorkspace,
   selectionKeys,
 } from "@sincpro/mobile/records";
+import { memoryRouter } from "@sincpro/mobile/testing";
 
 type Row = { id: number; name: string; version: number };
 class Read extends Command<Row> {
@@ -1121,4 +1129,279 @@ test("a committed row still expires on a later notice after its editor unmounts"
   w.announce("changed", [view.target(0)]);
   assert.equal(w.available(action.offer(accepted)!), false);
   w.dispose();
+});
+
+for (const outcome of ["success", "failure", "before regrant", "logout"] as const) {
+  test(`a revoked payment retains the action lock and outcome within its own flow: ${outcome}`, async () => {
+    const runtime = createRuntime();
+    const enabled = defineState("allowed", () => true);
+    const screen = defineScreen<number>("payment", { allowed: (r) => r.get(enabled) });
+    const composer = createMobileComposer({
+      router: memoryRouter(),
+      runtime,
+      modules: [{ id: "billing", screens: [screen.bind()] }],
+    });
+    const { view, rows } = catalog("billing.Payment");
+    const scope = new RecordActionScope(runtime.signal);
+    function open() {
+      const visit = composer.open(screen, 0);
+      const workspace = new RecordWorkspace(runtime.changes, scope);
+      visit.signal.addEventListener("abort", () => workspace.dispose());
+      return workspace;
+    }
+    const first = open();
+    const pending = Promise.withResolvers<void>();
+    let attempts = 0;
+    const action = recordAction(view, {
+      id: "approve",
+      label: "Approve",
+      run: () => (++attempts === 1 ? pending.promise : undefined),
+      affects: () => [view.target(0)],
+    });
+    const offer = action.offer(rows.get(0)!)!;
+    const result = first.run(offer);
+    runtime.set(enabled, false);
+    assert.equal(first.available(offer), false);
+    if (outcome === "before regrant") {
+      pending.reject(new StaleAggregate("changed"));
+      assert.equal(await result, false);
+    }
+    runtime.set(enabled, true);
+    const next = open();
+    const reader = await next.open(view, 0);
+    const unrelated = new RecordWorkspace(runtime.changes);
+    assert.equal(unrelated.available(offer), true);
+    unrelated.dispose();
+    if (outcome !== "before regrant") {
+      assert.equal(next.snapshot().running.length, 1);
+      assert.equal(await next.run(offer), false);
+      assert.equal(next.available(action.offer(rows.get(1)!)!), true);
+      assert.equal(await next.request(() => {}), true);
+      assert.equal(attempts, 1);
+      if (outcome === "logout") {
+        runtime.dispose();
+        pending.reject(new Error("late"));
+        assert.equal(await result, false);
+        assert.equal(scope.snapshot().problems.length, 0);
+        assert.equal(scope.snapshot().running.length, 0);
+        return;
+      }
+      if (outcome === "success") {
+        rows.set(0, { ...rows.get(0)!, version: 2 });
+        pending.resolve();
+        assert.equal(await result, true);
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(reader.snapshot().record?.version, 2);
+        assert.equal(next.snapshot().problem, undefined);
+      } else {
+        rows.set(0, { ...rows.get(0)!, version: 2 });
+        pending.reject(new StaleAggregate("changed"));
+        assert.equal(await result, false);
+      }
+    }
+    assert.deepEqual(next.snapshot().running, []);
+    if (outcome !== "success") {
+      assert.equal(next.snapshot().problem?.failure.kind, "conflict");
+      assert.equal(next.snapshot().problem?.error, undefined);
+      await new Promise((resolve) => setImmediate(resolve));
+      if (outcome === "failure") assert.equal(reader.snapshot().record?.version, 2);
+      assert.equal(await next.run(action.offer(reader.snapshot().record!)!), true);
+      assert.equal(next.snapshot().problem, undefined);
+      assert.equal(attempts, 2);
+    }
+    runtime.dispose();
+  });
+}
+
+test("disposing a revoked view detaches its observers and forbids clearing the new view's feedback", async () => {
+  const account = new AbortController();
+  const scope = new RecordActionScope(account.signal);
+  const first = new RecordWorkspace(undefined, scope);
+  const second = new RecordWorkspace(first.changes, scope);
+  const { view, rows } = catalog("billing.Payment");
+  const action = recordAction(view, {
+    id: "approve",
+    label: "Approve",
+    run: () => {
+      throw new Error("offline");
+    },
+  });
+  let late = 0;
+  first.subscribe(() => late++);
+  first.dispose();
+  const changes: number[] = [];
+  second.subscribe(() => changes.push(second.snapshot().running.length));
+  assert.equal(await second.run(action.offer(rows.get(1)!)!), false);
+  assert.equal(late, 0);
+  assert.equal(first.snapshot().problem, undefined);
+  assert.equal(changes[0], 1);
+  assert.equal(changes.at(-1), 0);
+  first.clearProblem();
+  assert.equal(second.snapshot().problem?.actionId, "approve");
+  account.abort();
+  assert.deepEqual(second.snapshot().problems, []);
+  assert.equal(await second.run(action.offer(rows.get(0)!)!), false);
+  second.dispose();
+});
+
+test("the imperative API releases the target even if the last snapshot was taken while busy", async () => {
+  const { view, rows } = catalog("billing.Payment");
+  const workspace = new RecordWorkspace();
+  const action = recordAction(view, { id: "send", label: "Send", run: () => true });
+  const offer = action.offer(rows.get(0)!)!;
+  const result = workspace.run(offer);
+  const busy = workspace.snapshot();
+  assert.equal(busy.running.length, 1);
+  assert.equal(await result, true);
+  assert.equal(workspace.available(offer), true);
+  assert.equal(workspace.available(offer, busy), false);
+  workspace.dispose();
+});
+
+test("a successful command after account disposal does not notify a reused feed", async () => {
+  const account = new AbortController();
+  const scope = new RecordActionScope(account.signal);
+  const workspace = new RecordWorkspace(undefined, scope);
+  const { view, rows } = catalog("billing.Payment");
+  const done = Promise.withResolvers<void>();
+  const action = recordAction(view, {
+    id: "approve",
+    label: "Approve",
+    run: () => done.promise,
+    affects: (row) => [view.target(row.id)],
+  });
+  let changes = 0;
+  const off = workspace.changes.follow(() => changes++);
+  const result = workspace.run(action.offer(rows.get(0)!)!);
+  workspace.dispose();
+  account.abort();
+  done.resolve();
+  assert.equal(await result, true);
+  assert.equal(changes, 0);
+  off();
+});
+
+test("a late conflict expires just the matching successor row and reloads its list without announcing a commit", async () => {
+  const { view, rows } = catalog("billing.Payment");
+  const account = new AbortController();
+  const scope = new RecordActionScope(account.signal);
+  const origin = new RecordWorkspace(undefined, scope);
+  const pending = Promise.withResolvers<void>();
+  const action = recordAction(view, {
+    id: "approve",
+    label: "Approve",
+    run: () => pending.promise,
+  });
+  const row = rows.get(0)!;
+  const result = origin.run(action.offer(row)!);
+  origin.dispose();
+  const list = new RecordWorkspace(origin.changes, scope);
+  const original = action.offer(row)!;
+  const other = action.offer(rows.get(1)!)!;
+  const release = list.watchOffers([original, other]);
+  let reloads = 0;
+  let announcements = 0;
+  const stop = list.changes.follow(() => announcements++);
+  list.watch(view.entity, () => reloads++);
+  list.watch("people.Member", () => (reloads += 10));
+  pending.reject(new StaleAggregate("changed"));
+  assert.equal(await result, false);
+  await tick();
+  assert.equal(list.available(original), false);
+  assert.equal(list.available(action.offer(row)!), false);
+  assert.equal(list.available(other), true);
+  assert.equal(list.available(action.offer({ ...row, version: 2 })!), true);
+  assert.equal(reloads, 1);
+  assert.equal(announcements, 0);
+  release();
+  stop();
+  list.dispose();
+  account.abort();
+});
+
+test("a successor with local edits defers the conflict read until the draft is clean", async () => {
+  const { view, rows, calls } = catalog("billing.Payment");
+  const account = new AbortController();
+  const scope = new RecordActionScope(account.signal);
+  const origin = new RecordWorkspace(undefined, scope);
+  const successor = new RecordWorkspace(origin.changes, scope);
+  const editor = await successor.open(view, 0);
+  editor.change({ name: "keep" });
+  const action = recordAction(view, {
+    id: "approve",
+    label: "Approve",
+    run: () => {
+      throw new StaleAggregate("changed");
+    },
+  });
+  const row = rows.get(0)!;
+  rows.set(0, { ...row, version: 2 });
+  assert.equal(await origin.run(action.offer(row)!), false);
+  await tick();
+  assert.equal(editor.snapshot().draft?.name, "keep");
+  assert.equal(editor.snapshot().stale, true);
+  assert.equal(calls.reads, 1);
+  editor.discard();
+  await tick();
+  assert.equal(calls.reads, 2);
+  assert.equal(editor.snapshot().record?.version, 2);
+  origin.dispose();
+  successor.dispose();
+  account.abort();
+});
+
+test("a list conflict expires the owner's offer and reloads only lists for that entity", async () => {
+  const { view, rows } = catalog("billing.Payment");
+  const owner = new RecordWorkspace();
+  const action = recordAction(view, {
+    id: "remove",
+    label: "Remove",
+    run: () => {
+      throw new StaleAggregate("changed");
+    },
+  });
+  const row = rows.get(0)!;
+  const stale = action.offer(row)!;
+  const release = owner.watchOffers([stale]);
+  const reads: string[] = [];
+  owner.watch(view.entity, () => reads.push("payments"));
+  owner.watch("people.Member", () => reads.push("members"));
+  assert.equal(await owner.run(stale), false);
+  await tick();
+  assert.equal(owner.available(stale), false);
+  assert.equal(owner.available(action.offer(row)!), false);
+  assert.deepEqual(reads, ["payments"]);
+  release();
+  owner.dispose();
+});
+
+test("a scoped conflict preserves key types even though feed invalidations are textual", async () => {
+  const { view, rows } = catalog("billing.Payment");
+  const account = new AbortController();
+  const scope = new RecordActionScope(account.signal);
+  const origin = new RecordWorkspace(undefined, scope);
+  const list = new RecordWorkspace(origin.changes, scope);
+  const action = recordAction(view, {
+    id: "remove",
+    label: "Remove",
+    run: () => {
+      throw new StaleAggregate("changed");
+    },
+  });
+  const numeric = action.offer(rows.get(0)!)!;
+  const textAction = recordAction(
+    { ...view, records: { bus: view.records.bus, key: (row: Row) => String(row.id) } },
+    { id: "remove", label: "Remove", run: () => true },
+  );
+  const text = textAction.offer(rows.get(0)!)!;
+  const release = list.watchOffers([numeric, text]);
+  assert.equal(await origin.run(numeric), false);
+  assert.equal(list.available(numeric), false);
+  assert.equal(list.available(text), true);
+  origin.announce("refresh", [numeric.target]);
+  assert.equal(list.available(text), false);
+  release();
+  list.dispose();
+  origin.dispose();
+  account.abort();
 });
