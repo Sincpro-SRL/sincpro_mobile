@@ -15,6 +15,7 @@ test("a consumer receives the guides, runnable example and every local link from
     "README.md",
     "docs/README.md",
     "docs/composition.md",
+    "docs/composer.md",
     "examples/collections/README.md",
     "docs/records.md",
     "docs/testing.md",
@@ -24,6 +25,11 @@ test("a consumer receives the guides, runnable example and every local link from
   ];
   for (const path of [
     ...guides,
+    "examples/composer/modules.ts",
+    "examples/composer/routes.ts",
+    "examples/composer/Screens.tsx",
+    "examples/composer/composer.test.ts",
+    "examples/composer/tsconfig.json",
     "examples/collections/Collections.tsx",
     "examples/collections/model.ts",
     "examples/collections/tsconfig.json",
@@ -50,7 +56,14 @@ test("every TypeScript snippet in the guides type-checks beside the consumer exa
   const { options } = ts.parseJsonConfigFileContent(config.config, ts.sys, base);
   const host = ts.createCompilerHost(options);
   const snippets = new Map();
-  for (const name of ["composition", "records", "testing", "extensions", "agents"]) {
+  for (const name of [
+    "composer",
+    "composition",
+    "records",
+    "testing",
+    "extensions",
+    "agents",
+  ]) {
     const file = readFileSync(`docs/${name}.md`, "utf8");
     for (const [, source] of file.matchAll(/```ts\n([\s\S]+?)```/g)) {
       const path = join(base, `${name}-guide-${snippets.size}.ts`);

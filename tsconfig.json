@@ -25,6 +25,8 @@
     "tests/types/**/*.tsx",
     "examples/customers/**/*.ts",
     "examples/customers/**/*.tsx",
+    "examples/composer/**/*.ts",
+    "examples/composer/**/*.tsx",
     "examples/collections/**/*.ts",
     "examples/collections/**/*.tsx",
     "nativewind-env.d.ts"

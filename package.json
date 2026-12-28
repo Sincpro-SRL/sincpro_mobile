@@ -16,6 +16,8 @@
     "docs/extensions.md",
     "docs/agents.md",
     "docs/composition.md",
+    "docs/composer.md",
+    "examples/composer",
     "examples/collections",
     "examples/customers"
   ],
@@ -179,6 +181,8 @@
     "./infrastructure/database": "./dist/infrastructure/database/index.js",
     "./infrastructure/workers": "./dist/infrastructure/workers/index.js",
     "./services": "./dist/services/index.js",
+    "./composer": "./dist/composer.js",
+    "./ui/composer": "./dist/ui/composer/index.js",
     "./records": "./dist/records.js",
     "./testing": "./dist/testing.js",
     "./testing/sqlite": "./dist/testing/sqlite.js",

@@ -4,6 +4,7 @@ Usa esta guía para trabajar sobre un módulo consumidor. Lee primero las instru
 
 ## Antes de editar
 
+- Conserva el router, el diseño y los stores del consumidor. Si varios módulos publican pantallas o necesitan estado compartido, consulta el [compositor opcional](composer.md). Prueba primero con `memoryRouter`. El DS y las fichas siguen disponibles por separado.
 - Identifica la entidad, su clave natural o UUID, la versión que espera el Command y quién aplica permisos. Localiza el bounded context que ya atiende la operación y los adaptadores registrados. Evita un segundo registro para la misma entidad.
 - Elige la intervención más pequeña. Para lecturas locales genéricas usa `localRecords` desde `@sincpro/mobile/ui/records`. Para proyecciones y Commands propios usa `defineRecords` desde `@sincpro/mobile/records`. Para una presentación distinta puedes conservar `RecordSession` y los hooks.
 - Comprueba qué capa te han pedido modificar. La app compone rutas e identidad, el módulo define las reglas, el framework coordina y el DS presenta. Usa los paquetes publicados que declara el consumidor.

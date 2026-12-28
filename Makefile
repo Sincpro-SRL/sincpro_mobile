@@ -41,6 +41,7 @@ build:
 test-example:
 	@npx tsc -p tests/package/tsconfig.json
 	@cd examples/customers && node --import tsx --test customers.test.ts
+	@cd examples/composer && node --import tsx --test composer.test.ts
 	@cd examples/collections && node --import tsx --test collections.test.ts
 
 # The shared CI workflow calls only "make test" after formatting. Package tests need dist.

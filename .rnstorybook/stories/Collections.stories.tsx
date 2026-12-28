@@ -1,14 +1,22 @@
 import { changeFeed } from "@sincpro/client-framework";
 import { fromRows, resource } from "@sincpro/criteria";
+import {
+  createMobileComposer,
+  createRuntime,
+  type ScreenVisit,
+} from "@sincpro/mobile/composer";
 import type { Entity } from "@sincpro/mobile/domain/entity";
 import { DomainValidationError, StaleAggregate } from "@sincpro/mobile/exceptions";
 import { installWebCrypto } from "@sincpro/mobile/infrastructure/web_crypto";
+import { ComposerProvider, ScreenOutlet } from "@sincpro/mobile/ui/composer";
 import { RecordScreen, useRecordWorkspace } from "@sincpro/mobile/ui/records";
 import { Actions } from "@sincpro/mobile-ui/Actions";
 import { Dialog } from "@sincpro/mobile-ui/Dialog";
 import { Typography } from "@sincpro/mobile-ui/Typography";
 import type { Meta, StoryObj } from "@storybook/react-native";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { ScrollView } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 
 import { Collection, MemberDetails } from "../../examples/collections/Collections";
 import {
@@ -20,6 +28,7 @@ import {
   seed,
   type Store,
 } from "../../examples/collections/model";
+import { DeviceSettings, receiptModules, RouteStop } from "../../examples/composer/Screens";
 
 installWebCrypto();
 function fixture<T extends Entity>(type: typeof Entity, initial: T): Store<T> {
@@ -119,6 +128,60 @@ function FailedPayments() {
     </RecordScreen.Root>
   );
 }
+function Modules() {
+  const [visit, setVisit] = useState<ScreenVisit>();
+  const [demo] = useState(() => {
+    const { payment, member } = seed();
+    const runtime = createRuntime();
+    const model = collections(
+      localCollections(
+        { payments: fixture(Payment, payment), members: fixture(Member, member) },
+        runtime.changes,
+      ),
+    );
+    const composer = createMobileComposer({
+      runtime,
+      modules: receiptModules(model),
+      router: {
+        present: setVisit,
+        dismiss: (closed) =>
+          setVisit((current) => (current === closed ? undefined : current)),
+      },
+    });
+    return { composer, model, paymentId: payment.uuid };
+  });
+  const generation = useRef(0);
+  useEffect(() => {
+    const mounted = ++generation.current;
+    return () => {
+      // StrictMode can reacquire this same session before the microtask runs.
+      queueMicrotask(() => {
+        if (generation.current === mounted) demo.composer.runtime.dispose();
+      });
+    };
+  }, [demo]);
+  return (
+    <ComposerProvider composer={demo.composer}>
+      {visit?.presentation === "push" ? (
+        <ScreenOutlet visit={visit} />
+      ) : (
+        <SafeAreaView edges={["top"]} style={{ flex: 1 }}>
+          <ScrollView>
+            {visit ? (
+              <ScreenOutlet visit={visit} />
+            ) : (
+              <>
+                <RouteStop model={demo.model} paymentId={demo.paymentId} />
+                <DeviceSettings />
+              </>
+            )}
+          </ScrollView>
+        </SafeAreaView>
+      )}
+    </ComposerProvider>
+  );
+}
+
 const meta = {
   title: "Framework/Cobranza",
   parameters: { layout: "fullscreen", ownsScroll: true, ownsTopInset: true },
@@ -131,3 +194,4 @@ export const SinRed: Story = { render: () => <Demo online={false} /> };
 export const Cuenta: Story = { render: () => <Demo details /> };
 export const SinCuenta: Story = { render: () => <Demo details withAccount={false} /> };
 export const Errores: Story = { render: () => <FailedPayments /> };
+export const Modulos: Story = { render: () => <Modules /> };

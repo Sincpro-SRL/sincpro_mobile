@@ -5,6 +5,9 @@
     "../../examples/customers/**/*.tsx",
     "../../examples/collections/**/*.ts",
     "../../examples/collections/**/*.tsx",
+    "../../examples/composer/**/*.ts",
+    "../../examples/composer/**/*.tsx",
+    "../types/composer.tsx",
     "../types/record-fields.tsx"
   ]
 }
