@@ -1,0 +1,155 @@
+{
+  "$defs": {},
+  "alias": "shipping",
+  "bindings": {
+    "rpc": {
+      "shipping.CommandConfirmShipment": {
+        "method": "shipping.confirm_shipment"
+      }
+    }
+  },
+  "bounded_context": "shipping",
+  "format": "sincpro.client-contract/1",
+  "models": {
+    "Shipment": {
+      "properties": {
+        "created_at": {
+          "format": "date-time",
+          "title": "Created at",
+          "type": "string",
+          "x-sincpro": {
+            "aggregates": ["min", "max", "count", "count_distinct"],
+            "groupable": true,
+            "label": {
+              "default": "Created at",
+              "es": "Creado el"
+            },
+            "ops": ["=", "!=", ">", ">=", "<", "<=", "between"],
+            "readonly": true,
+            "sortable": true,
+            "type": "datetime",
+            "widget": "datetime"
+          }
+        },
+        "id": {
+          "title": "ID",
+          "type": "string",
+          "x-sincpro": {
+            "aggregates": ["min", "max", "count", "count_distinct"],
+            "label": {
+              "default": "ID",
+              "es": "ID"
+            },
+            "ops": ["=", "!=", "like", "starts with", "in", "not in"],
+            "readonly": true,
+            "sortable": true,
+            "type": "text",
+            "widget": "text"
+          }
+        },
+        "updated_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Updated at",
+          "x-sincpro": {
+            "aggregates": ["min", "max", "count", "count_distinct"],
+            "groupable": true,
+            "label": {
+              "default": "Updated at",
+              "es": "Actualizado el"
+            },
+            "ops": ["=", "!=", ">", ">=", "<", "<=", "between", "is null"],
+            "readonly": true,
+            "sortable": true,
+            "type": "datetime",
+            "widget": "datetime"
+          }
+        },
+        "version": {
+          "title": "Version",
+          "type": "integer",
+          "x-sincpro": {
+            "aggregates": [
+              "sum",
+              "avg",
+              "min",
+              "max",
+              "count",
+              "count_distinct",
+              "percentile",
+              "median"
+            ],
+            "label": {
+              "default": "Version",
+              "es": "Versión"
+            },
+            "ops": ["=", "!=", ">", ">=", "<", "<=", "between", "in", "not in"],
+            "readonly": true,
+            "sortable": true,
+            "type": "integer",
+            "widget": "number"
+          }
+        }
+      },
+      "required": [],
+      "title": "Shipment",
+      "type": "object",
+      "x-sincpro": {
+        "default_order": "-id",
+        "entity": "Shipment",
+        "get_id": "id",
+        "identity": "id",
+        "title": {
+          "default": "Shipment"
+        },
+        "version": "e4d00aa7aae3caf77f408d73d3e82658e135143d674a180fcd7532a1e38ed295"
+      }
+    }
+  },
+  "operations": {
+    "shipping.CommandConfirmShipment": {
+      "deprecated": false,
+      "description": "CommandConfirmShipment",
+      "dry_run": false,
+      "entities": ["Shipment"],
+      "input": {
+        "properties": {
+          "shipment_id": {
+            "pattern": "^[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+            "title": "Shipment Id",
+            "type": "string",
+            "x-sincpro": {
+              "relation": "Shipment"
+            }
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": ["shipment_id", "version"],
+        "title": "CommandConfirmShipment",
+        "type": "object"
+      },
+      "output": {
+        "type": "null"
+      },
+      "query": false,
+      "reaches": ["Shipment"],
+      "replacement": null,
+      "role": "command",
+      "sunset": null,
+      "targets": {
+        "Shipment": "shipment_id"
+      }
+    }
+  },
+  "version": "35ffeafbf1633e328ca3de02de43bba4978ab70e62294214d268e40b001d2222"
+}

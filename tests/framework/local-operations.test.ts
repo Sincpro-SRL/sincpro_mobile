@@ -3,12 +3,24 @@ import test from "node:test";
 
 import {
   apiOf,
+  BoundedContext,
   type Change,
   changeFeed,
+  Command,
+  failureOf,
   operation,
   OperationNotPublished,
+  type OperationTransport,
+  servicesWith,
 } from "@sincpro/client-framework";
-import { localOperation, localOperations, routeOperations } from "@sincpro/mobile/records";
+import {
+  composeOperations,
+  emptyCommandResponse,
+  localOperation,
+  localOperations,
+  routeOperations,
+  withResponseDecoder,
+} from "@sincpro/mobile/operations";
 
 const edit = operation<{ id: number; name: string }, string>({
   identity: "people.Edit",
@@ -104,4 +116,163 @@ test("the very same operation can run on the published REST adapter including it
   }
   assert.equal(observed.length, 2);
   assert.deepEqual(observed[0], observed[1]);
+});
+
+for (const mode of ["local", "routed"] as const) {
+  test(`a directly injected ${mode} transport propagates the execution and the caller's headers`, async () => {
+    interface Dependencies {
+      operations: OperationTransport;
+    }
+    const { Feature } = servicesWith<Dependencies>();
+    const peopleBoundedContext = new BoundedContext<Dependencies>("people");
+    const controller = new AbortController();
+    const local = localOperations([
+      localOperation(get, (input, options) => {
+        assert.equal(options.signal, controller.signal);
+        assert.equal(options.headers?.["X-Test"], "mobile");
+        assert.equal(
+          JSON.parse(options.headers?.["sincpro-context"] ?? "{}").timezone,
+          "America/La_Paz",
+        );
+        return String(input.id);
+      }),
+    ]);
+    peopleBoundedContext.addDependency(
+      "operations",
+      mode === "local" ? local : routeOperations(localOperations([]), local, [get]),
+    );
+    class QueryGet extends Command<string> {}
+    peopleBoundedContext.feature(QueryGet)(
+      class GetPerson extends Feature<QueryGet, string> {
+        execute() {
+          return apiOf({ get }, this.operations).get(
+            { id: 0 },
+            { headers: { "X-Test": "mobile" } },
+          );
+        }
+      },
+    );
+    assert.equal(
+      await peopleBoundedContext
+        .scoped({ timezone: "America/La_Paz" })
+        .execute(new QueryGet(), { signal: controller.signal }),
+      "0",
+    );
+  });
+}
+
+test("an adapter that ignores cancellation cannot return an obsolete query, committed writes are still announced", async () => {
+  const changes = changeFeed();
+  const observed: Change[] = [];
+  changes.follow((change) => observed.push(change));
+  const controller = new AbortController();
+  const pending = Promise.withResolvers<string>();
+  const transport = localOperations(
+    [localOperation(get, () => pending.promise), localOperation(edit, () => pending.promise)],
+    changes,
+  );
+  const api = apiOf({ get, edit }, transport);
+  const reading = api.get({ id: 7 }, { signal: controller.signal });
+  const writing = api.edit({ id: 7, name: "new" }, { signal: controller.signal });
+  controller.abort();
+  pending.resolve("new");
+  await assert.rejects(reading, { name: "AbortError" });
+  assert.equal(await writing, "new");
+  assert.equal(observed.length, 1);
+});
+
+test("an identity collision cannot turn a query into a write", async () => {
+  let writes = 0;
+  const local = localOperations([
+    localOperation(edit, () => {
+      writes++;
+      return "written";
+    }),
+  ]);
+  const collision = operation<{ id: number }, string>({ ...get, identity: edit.identity });
+  await assert.rejects(apiOf({ collision }, local).collision({ id: 7 }), /people.Edit/);
+  assert.equal(writes, 0);
+});
+
+test("an explicit provider per operation refuses ambiguity and never sends unregistered calls", async () => {
+  const calls: string[] = [];
+  const local = localOperations([localOperation(get, (input) => String(input.id))]);
+  const external = localOperations([
+    localOperation(edit, (input, options) => {
+      calls.push(options.idempotencyKey!);
+      return input.name;
+    }),
+  ]);
+  const reads = { operations: [get], transport: local };
+  const writes = { operations: [edit], transport: external };
+  assert.throws(() => composeOperations([reads, reads]), /people.Get/);
+  assert.throws(
+    () =>
+      composeOperations([{ operations: [{ ...edit, identity: " " }], transport: external }]),
+    /identity/,
+  );
+  const missing = operation<{ id: number }, string>({ ...get, identity: "other.Get" });
+  const api = apiOf({ get, edit, missing }, composeOperations([reads, writes]));
+  assert.equal(await api.get({ id: 0 }), "0");
+  assert.equal(await api.edit({ id: 7, name: "new" }, { idempotencyKey: "edit-7" }), "new");
+  await assert.rejects(api.missing({ id: 7 }), OperationNotPublished);
+  assert.deepEqual(calls, ["edit-7"]);
+});
+
+test("a provider owns its wire binding and receives no cancelled request", async () => {
+  const published = operation<{ id: number }, string>({
+    ...get,
+    rpc: { method: "people.get" },
+  });
+  const calls: string[] = [];
+  const remote: OperationTransport = {
+    async call(operation) {
+      calls.push(operation.rpc?.method ?? "unknown");
+      throw new Error("unreachable");
+    },
+  };
+  const api = apiOf({ get }, routeOperations(localOperations([]), remote, [published]));
+  await assert.rejects(api.get({ id: 7 }, { signal: AbortSignal.abort() }), {
+    name: "AbortError",
+  });
+  await assert.rejects(api.get({ id: 7 }), /unreachable/);
+  assert.deepEqual(calls, ["people.get"]);
+});
+
+test("a vendor response is decoded once at the boundary, even for a backend without Sincpro DTOs", async () => {
+  let attempts = 0;
+  const external: OperationTransport = {
+    async call<Response>() {
+      attempts++;
+      return (attempts === 1 ? { display_name: "María" } : { error: "invalid" }) as Response;
+    },
+  };
+  const personName = withResponseDecoder(edit, (response) => {
+    if (
+      !response ||
+      typeof response !== "object" ||
+      !("display_name" in response) ||
+      typeof response.display_name !== "string"
+    )
+      throw new Error("Missing display name");
+    return response.display_name;
+  });
+  const api = apiOf(
+    { edit },
+    composeOperations([{ operations: [personName], transport: external }]),
+  );
+  const input = { id: 7, name: "María" };
+  assert.equal(await api.edit(input), "María");
+  await assert.rejects(
+    api.edit(input),
+    (error) => failureOf(error).kind === "unknown_outcome",
+  );
+  assert.equal(attempts, 2);
+});
+
+test("empty answers are accepted only for an explicit empty command response", async () => {
+  assert.equal(emptyCommandResponse(null), null);
+  assert.equal(emptyCommandResponse({}), null);
+  for (const response of [undefined, [], { status: "refused" }, false, 0, ""])
+    assert.throws(() => emptyCommandResponse(response));
 });
