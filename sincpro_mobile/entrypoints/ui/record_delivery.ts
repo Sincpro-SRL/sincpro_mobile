@@ -5,6 +5,7 @@ import { type DeliveryStatus, RecordDelivery } from "@sincpro/mobile/records";
 
 function statusOf(row: Pick<StoredMessage, "state" | "failures">): DeliveryStatus {
   if (row.state !== "set_aside") return row.state;
+  if (row.failures.some((failure) => failure.kind === "unknown_outcome")) return "unknown";
   return row.failures.some((f) => f.kind === "conflict") ? "conflict" : "rejected";
 }
 

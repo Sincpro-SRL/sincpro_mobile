@@ -1,4 +1,4 @@
-import type { EventRecord } from "@sincpro/mobile/domain/events";
+import { type EventRecord, requiresReconciliation } from "@sincpro/mobile/domain/events";
 import { withCleanup } from "@sincpro/mobile/tools/utils/async";
 import {
   eventStatusBadge,
@@ -92,6 +92,8 @@ export function EventActionSheet({
   };
   const attempts = event.attempts ?? 0;
   const failed = event.state === "set_aside";
+  const uncertain = requiresReconciliation(event.failures);
+  const canResend = event.state !== "pending" && !uncertain;
   const actionLabel = failed ? "Reintentar" : retryLabel;
 
   const close = () => {
@@ -101,7 +103,7 @@ export function EventActionSheet({
   };
 
   const retry = async () => {
-    if (!onRetry || sending) return;
+    if (!onRetry || !canResend || sending) return;
     setSending(true);
     return withCleanup(
       async () => {
@@ -120,7 +122,7 @@ export function EventActionSheet({
   return (
     <Sheet
       footer={
-        onRetry ? (
+        onRetry && canResend ? (
           <Actions.Button
             disabled={sending}
             icon={
@@ -147,12 +149,18 @@ export function EventActionSheet({
     >
       <View className="gap-3 pb-2">
         {detail}
-        <View className="flex-row items-center justify-between gap-3">
+        <View className="flex-row flex-wrap items-center justify-between gap-3">
           <Display.Badge
-            label={eventStatusLabel(event.state)}
-            variant={eventStatusBadge(event.state)}
+            label={eventStatusLabel(event.state, event.failures)}
+            variant={uncertain ? "warning" : eventStatusBadge(event.state)}
           />
-          <Display.Date showTime textVariant="caption" value={event.publishedAt} />
+          <Display.Date
+            color={theme.text.secondary}
+            format="short"
+            showTime
+            textVariant="caption"
+            value={event.publishedAt}
+          />
         </View>
         {showTechnical ? <Display.CopyableText value={event.name} /> : null}
         <View className="flex-row flex-wrap gap-x-3">
@@ -160,7 +168,12 @@ export function EventActionSheet({
             {attempts === 1 ? "1 intento" : `${attempts} intentos`}
           </Typography.Text>
         </View>
-        {event.error ? (
+        {uncertain ? (
+          <Typography.Text variant="bodySmall">
+            La operación pudo completarse. Verificá el resultado con el proveedor antes de
+            volver a enviarla.
+          </Typography.Text>
+        ) : event.error ? (
           <Typography.Text className="text-danger" variant="bodySmall">
             {event.error}
           </Typography.Text>

@@ -18,11 +18,11 @@ export class CommandRetryEvents extends Command<number> {
 @commonBoundedContext.feature(CommandRetryEvents)
 export class RetryEvents extends Feature<CommandRetryEvents, number> {
   async execute(command: CommandRetryEvents): Promise<number> {
-    const ids = command.records.map((record) => record.id);
-    const moved = await this.eventStore.retry(ids);
+    const asked = command.records.length;
+    const moved = await this.eventStore.retry(command.records);
     if (moved > 0) void this.eventDelivery.drain();
-    this.span.set({ "events.asked": ids.length, "events.retried": moved });
-    this.logger.info("Events retried", { asked: ids.length, retried: moved });
+    this.span.set({ "events.asked": asked, "events.retried": moved });
+    this.logger.info("Events retried", { asked, retried: moved });
     return moved;
   }
 }

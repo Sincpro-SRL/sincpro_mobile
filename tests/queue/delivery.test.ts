@@ -597,3 +597,80 @@ test("a connectivity signal without an envelope does not settle an unrelated rec
     receipt.dispose();
   }
 });
+
+test("a queued write with an unreadable answer waits for reconciliation instead of replaying", async () => {
+  const { apiOf, operation } = await import("@sincpro/client-framework");
+  const { composeOperations, localOperation, localOperations, withResponseDecoder } =
+    await import("@sincpro/mobile/operations");
+  const { storedRecordDelivery } =
+    await import("@sincpro/mobile/entrypoints/ui/record_delivery");
+  const confirm = operation<{ order: string }, string>({
+    identity: "shipping.CommandConfirmShipment",
+    query: false,
+    role: "command",
+    entities: ["Shipment"],
+    targets: { Shipment: "order" },
+  });
+  const committed: string[] = [];
+  const service = localOperations([
+    localOperation(confirm, (input) => {
+      committed.push(input.order);
+      return "malformed";
+    }),
+  ]);
+  const transport = composeOperations([
+    {
+      transport: service,
+      operations: [
+        withResponseDecoder(confirm, () => {
+          throw new Error("unreadable result");
+        }),
+      ],
+    },
+  ]);
+  const client = apiOf({ confirm }, transport);
+  const shippingBoundedContext = new BoundedContext("shipping");
+  class CommandConfirmShipment extends Command<string> {
+    static readonly requiresNetwork = true;
+    static readonly retries = 3;
+    constructor(readonly order: string) {
+      super();
+    }
+  }
+  shippingBoundedContext.feature(CommandConfirmShipment)(
+    class ConfirmShipment extends Feature<CommandConfirmShipment, string> {
+      execute(command: CommandConfirmShipment) {
+        return client.confirm(
+          { order: command.order },
+          { idempotencyKey: this.execution.causationId },
+        );
+      }
+    },
+  );
+  class ShippingModule extends DomainModule {
+    readonly key = "SHIPPING";
+    readonly name = "Shipping";
+    override boundedContexts() {
+      return [shippingBoundedContext];
+    }
+    override consumes() {
+      return [CommandConfirmShipment];
+    }
+  }
+  const kernel = new Kernel([new ShippingModule()]);
+  eventDelivery.listen(kernel.subscriberFor(new Set(["SHIPPING"])));
+  const envelope = await eventDelivery.publisher.send(new CommandConfirmShipment("order-7"));
+  await eventDelivery.drain();
+  const [message] = await eventStore.byIds([envelope.id]);
+  assert.equal(message.state, "set_aside");
+  assert.equal(message.failures[0].kind, "unknown_outcome");
+  assert.equal(message.failures[0].reason, "INVALID_OPERATION_RESPONSE");
+  const receipt = storedRecordDelivery(message.name);
+  await receipt.track(envelope.id);
+  assert.equal(receipt.snapshot().status, "unknown");
+  receipt.dispose();
+  eventDelivery.setOnline(false);
+  eventDelivery.setOnline(true);
+  await eventDelivery.drain();
+  assert.deepEqual(committed, ["order-7"]);
+});

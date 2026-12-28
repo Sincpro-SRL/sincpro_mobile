@@ -50,7 +50,7 @@ function EventRow({ item, onOpen }: EventRowProps) {
           />
         </View>
         <Display.Badge
-          label={eventStatusLabel(item.state)}
+          label={eventStatusLabel(item.state, item.failures)}
           variant={eventStatusBadge(item.state)}
         />
       </Pressable>

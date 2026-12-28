@@ -38,6 +38,10 @@ build:
 	@node --test tests/package/*.test.mjs
 	@echo "✓ Build listo en ./dist (JS + .d.ts, capa React con React Compiler, alias @ resuelto a relativo)"
 
+# Optional. Run with a Python environment that has sincpro-framework installed.
+test-python-contract: build
+	@MOBILE_CONTRACT_PYTHON="$(or $(PYTHON),python3)" node --test tests/package/operations.test.mjs
+
 test-example:
 	@npx tsc -p tests/package/tsconfig.json
 	@cd examples/customers && node --import tsx --test customers.test.ts
@@ -102,4 +106,4 @@ storybook-bundle:
 storybook-check:
 	npx tsc -p tsconfig.stories.json --noEmit
 
-.PHONY: prepare-environment init format typecheck doctor build test test-example verify-format update-version publish deploy clean storybook storybook-check storybook-bundle storybook-android
+.PHONY: prepare-environment init format typecheck doctor build test test-example test-python-contract verify-format update-version publish deploy clean storybook storybook-check storybook-bundle storybook-android

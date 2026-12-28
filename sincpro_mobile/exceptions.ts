@@ -170,3 +170,16 @@ export const AppError = (message: string): never => {
   // }, 0);
   throw new DomainAppError(message);
 };
+
+export class InvalidOperationResponse extends Error {
+  static readonly reason = "INVALID_OPERATION_RESPONSE";
+  readonly failureKind: "internal" | "unknown_outcome";
+  constructor(
+    readonly identity: string,
+    write: boolean,
+    cause: unknown,
+  ) {
+    super("Invalid response for " + identity, { cause });
+    this.failureKind = write ? "unknown_outcome" : "internal";
+  }
+}

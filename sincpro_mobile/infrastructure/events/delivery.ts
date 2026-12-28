@@ -30,6 +30,7 @@ import {
   InternetIsDownEvent,
   InternetIsUpEvent,
   labelOf,
+  requiresReconciliation,
   showsDelivery,
 } from "@sincpro/mobile/domain/events";
 import { storedMessageOf } from "@sincpro/mobile/infrastructure/events/stored";
@@ -76,7 +77,7 @@ function tell(executable: unknown, status: ActivityStatus, detail?: string): voi
  *
  * Context: storing, ordering and the verdict are `storedQueue`'s, the same as on the web: sent
  * once, a failure set aside — the failed ones —, what goes over the network waits for the other
- * side. A phone extends the verdict, never changes it: a failure that means the phone lost its
+ * side. An unreadable answer after a write requires reconciliation. A failure that means the phone lost its
  * connection (`NETWORK_DOWN`) waits for the connection to come back, not a time, whatever the
  * message declared. Who hears is said explicitly (`listen`, from `Kernel.subscriberFor`): a `Subscriber` is
  * never changed, a new one takes over. An event waits while its class asks for what is missing
@@ -220,11 +221,16 @@ class EventDelivery implements MessageQueue {
             requiresNetwork: declared.requiresNetwork,
           };
         },
-        verdict: (delivery) =>
-          delivery.errors.some((error) => failureOf(error).reason === NETWORK_DOWN) &&
-          delivery.attempts < delivery.policy.maxAttempts
-            ? { settlement: "wait" }
-            : verdictOf(delivery),
+        verdict: (delivery) => {
+          const failures = delivery.errors.map(failureOf);
+          if (requiresReconciliation(failures)) return { settlement: "set_aside" };
+          if (
+            failures.some((failure) => failure.reason === NETWORK_DOWN) &&
+            delivery.attempts < delivery.policy.maxAttempts
+          )
+            return { settlement: "wait" };
+          return verdictOf(delivery);
+        },
         wait: this.config.backoff?.first,
         longestWait: this.config.backoff?.longest,
         onSettled: (stored) => this.settled(stored),

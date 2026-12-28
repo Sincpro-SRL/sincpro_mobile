@@ -21,6 +21,7 @@ El host puede conservar su router y sus pantallas. El [compositor opcional y el 
 - [Ejemplo ejecutable de clientes](examples/customers/README.md)
 - [Guía para agentes y revisores](docs/agents.md)
 - [Recetas de extensión](docs/extensions.md)
+- [Operaciones tipadas, proveedores y contratos de Python](docs/composition.md#operaciones-independientes-de-la-pantalla)
 - [Fichas con varias entidades, backend local y entrega offline](docs/composition.md)
 - [Listados, fichas, validación y lotes](docs/records.md)
 - [TDD, dependencias aisladas, repositorios y cola](docs/testing.md)
