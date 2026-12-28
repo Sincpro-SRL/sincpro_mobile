@@ -1280,3 +1280,72 @@ test("a successful command after account disposal does not notify a reused feed"
   assert.equal(changes, 0);
   off();
 });
+
+test("a late conflict expires just the matching successor row and reloads its list without announcing a commit", async () => {
+  const { view, rows } = catalog("billing.Payment");
+  const account = new AbortController();
+  const scope = new RecordActionScope(account.signal);
+  const origin = new RecordWorkspace(undefined, scope);
+  const pending = Promise.withResolvers<void>();
+  const action = recordAction(view, {
+    id: "approve",
+    label: "Approve",
+    run: () => pending.promise,
+  });
+  const row = rows.get(0)!;
+  const result = origin.run(action.offer(row)!);
+  origin.dispose();
+  const list = new RecordWorkspace(origin.changes, scope);
+  const original = action.offer(row)!;
+  const other = action.offer(rows.get(1)!)!;
+  const release = list.watchOffers([original, other]);
+  let reloads = 0;
+  let announcements = 0;
+  const stop = list.changes.follow(() => announcements++);
+  list.watch(view.entity, () => reloads++);
+  list.watch("people.Member", () => (reloads += 10));
+  pending.reject(new StaleAggregate("changed"));
+  assert.equal(await result, false);
+  await tick();
+  assert.equal(list.available(original), false);
+  assert.equal(list.available(action.offer(row)!), false);
+  assert.equal(list.available(other), true);
+  assert.equal(list.available(action.offer({ ...row, version: 2 })!), true);
+  assert.equal(reloads, 1);
+  assert.equal(announcements, 0);
+  release();
+  stop();
+  list.dispose();
+  account.abort();
+});
+
+test("a successor with local edits defers the conflict read until the draft is clean", async () => {
+  const { view, rows, calls } = catalog("billing.Payment");
+  const account = new AbortController();
+  const scope = new RecordActionScope(account.signal);
+  const origin = new RecordWorkspace(undefined, scope);
+  const successor = new RecordWorkspace(origin.changes, scope);
+  const editor = await successor.open(view, 0);
+  editor.change({ name: "keep" });
+  const action = recordAction(view, {
+    id: "approve",
+    label: "Approve",
+    run: () => {
+      throw new StaleAggregate("changed");
+    },
+  });
+  const row = rows.get(0)!;
+  rows.set(0, { ...row, version: 2 });
+  assert.equal(await origin.run(action.offer(row)!), false);
+  await tick();
+  assert.equal(editor.snapshot().draft?.name, "keep");
+  assert.equal(editor.snapshot().stale, true);
+  assert.equal(calls.reads, 1);
+  editor.discard();
+  await tick();
+  assert.equal(calls.reads, 2);
+  assert.equal(editor.snapshot().record?.version, 2);
+  origin.dispose();
+  successor.dispose();
+  account.abort();
+});

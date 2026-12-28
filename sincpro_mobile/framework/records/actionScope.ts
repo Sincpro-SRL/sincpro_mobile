@@ -21,8 +21,8 @@ export interface ActionState {
 
 export class ActionStore extends SnapshotStore<ActionState> {
   private readonly owners = new Map<string, symbol>();
-  private readonly readers = new Map<symbol, (id: string) => void>();
-  followConflicts(owner: symbol, refresh: (id: string) => void) {
+  private readonly readers = new Map<symbol, (target: RecordTarget) => void>();
+  followConflicts(owner: symbol, refresh: (target: RecordTarget) => void) {
     this.readers.set(owner, refresh);
     return () => this.readers.delete(owner);
   }
@@ -79,7 +79,8 @@ export class ActionStore extends SnapshotStore<ActionState> {
       );
       if (failure.kind === "conflict" && !this.signal?.aborted) {
         onConflict();
-        for (const [reader, refresh] of [...this.readers]) if (reader !== owner) refresh(id);
+        for (const [reader, refresh] of [...this.readers])
+          if (reader !== owner) refresh(offer.target);
       }
       return false;
     } finally {

@@ -139,8 +139,14 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
   }
   private listen() {
     if (this.closed) throw new Error("Disposed record workspace");
-    this.stopConflicts ??= this.actions.followConflicts(this.actionOwner, (id) => {
-      void this.editors.get(id)?.session.invalidate();
+    this.stopConflicts ??= this.actions.followConflicts(this.actionOwner, (target) => {
+      if (this.closed) return;
+      void this.editors.get(targetId(target))?.session.invalidate();
+      this.invalidateLists({
+        operation: "conflict",
+        entities: [target.entity],
+        keys: { [target.entity]: [String(target.key)] },
+      });
     });
     this.stop ??= this.changes.follow((change) => {
       for (const item of this.editors.values()) {
@@ -155,9 +161,12 @@ export class RecordWorkspace extends SnapshotStore<WorkspaceState> {
           if (this.invalid.delete(item)) void item.session.invalidate();
         });
       }
-      this.expireOffers(change);
-      for (const notify of this.observers.keys()) notify(change);
+      this.invalidateLists(change);
     });
+  }
+  private invalidateLists(change: Change) {
+    this.expireOffers(change);
+    for (const notify of this.observers.keys()) notify(change);
   }
 
   private revisionFor({ entity, key }: RecordTarget) {
