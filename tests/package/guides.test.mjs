@@ -15,6 +15,8 @@ test("a consumer receives the guides, runnable example and every local link from
     "README.md",
     "docs/README.md",
     "docs/composition.md",
+    "docs/offline-runtime.md",
+    "docs/sqlite-amounts.md",
     "docs/composer.md",
     "examples/collections/README.md",
     "docs/records.md",
@@ -59,6 +61,8 @@ test("every TypeScript snippet in the guides type-checks beside the consumer exa
   for (const name of [
     "composer",
     "composition",
+    "offline-runtime",
+    "sqlite-amounts",
     "records",
     "testing",
     "extensions",

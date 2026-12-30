@@ -16,6 +16,8 @@
     "docs/extensions.md",
     "docs/agents.md",
     "docs/composition.md",
+    "docs/offline-runtime.md",
+    "docs/sqlite-amounts.md",
     "docs/composer.md",
     "examples/composer",
     "examples/collections",

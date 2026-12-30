@@ -18,7 +18,15 @@ persistence, delivery and conflict policy. Never infer settlement from a route o
 automatically submit a lost payment response to a second engine.
 
 ```ts
+import { apiOf, type Operation, type OperationTransport } from "@sincpro/client-framework";
 import { operationRuntime } from "@sincpro/mobile/operations";
+
+declare const price: Operation<{ sku: string }, string>;
+declare const cash: Operation<{ sale: string }, string>;
+declare const authorize: Operation<{ sale: string }, string>;
+declare const catalog: OperationTransport;
+declare const sales: OperationTransport;
+declare const payments: OperationTransport;
 
 const runtime = operationRuntime(
   "hybrid",
@@ -51,6 +59,15 @@ the lock held by the current callback. Never await either inside the callback.
 ```ts
 import { sqliteUnitOfWork } from "@sincpro/mobile/documents";
 
+import { Entity } from "@sincpro/mobile/domain/entity";
+
+declare class Sale extends Entity {
+  close(closingId: string): void;
+}
+declare class Closing extends Entity {}
+declare const saleId: string;
+declare const closing: Closing;
+
 await sqliteUnitOfWork(async (unit) => {
   const sales = unit.repository(Sale);
   const sale = await sales.get(saleId);
@@ -76,7 +93,18 @@ and foreground recovery call runOnce after restoring the session. Each invocatio
 checks the persisted schedule, combining missed intervals into one run.
 
 ```ts
-import { CronWorker, scheduledJob } from "@sincpro/mobile/infrastructure/workers";
+import { BoundedContext, Command } from "@sincpro/client-framework";
+import {
+  CronWorker,
+  scheduledJob,
+  type JobScope,
+} from "@sincpro/mobile/infrastructure/workers";
+
+declare const currentScope: () => JobScope | undefined;
+declare const inventoryBoundedContext: BoundedContext;
+declare class SyncInventory extends Command<void> {
+  constructor(key: string, scope: JobScope);
+}
 
 const sync = new CronWorker(
   "inventory",
