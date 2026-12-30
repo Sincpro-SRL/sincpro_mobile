@@ -176,3 +176,56 @@ test("a woken app flushes telemetry without scheduling the task again", async ()
   assert.equal(tasks.get("TELEMETRY_FLUSH"), loadTime);
   assert.equal(await loadTime!(), BackgroundTask.BackgroundTaskResult.Success);
 });
+
+test("one attempt is shared by a manual run and OS wake, including failure", async () => {
+  const gate = Promise.withResolvers<void>();
+  let calls = 0;
+  const worker = new CronWorker("SHARED", async () => {
+    calls++;
+    if (calls === 1) await gate.promise;
+  });
+  defineBackgroundCrons(countingKernel([worker]).kernel);
+  const manual = worker.runOnce();
+  const wake = tasks.get("SHARED")!();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const unrelated = new CronWorker("OTHER", async () => {});
+  assert.equal(await unrelated.runOnce(), true);
+  gate.reject(new Error("offline"));
+  assert.equal(await manual, false);
+  assert.equal(await wake, BackgroundTask.BackgroundTaskResult.Failed);
+  assert.equal(calls, 1);
+  assert.equal(await worker.runOnce(), true);
+  assert.equal(calls, 2);
+});
+
+test("starting twice installs one interval and slow ticks join the active job", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const gate = Promise.withResolvers<void>();
+  let calls = 0;
+  const worker = new CronWorker(
+    "INTERVAL",
+    async () => {
+      calls++;
+      await gate.promise;
+    },
+    1,
+  );
+  await worker.start();
+  await worker.start();
+  t.mock.timers.tick(120000);
+  await Promise.resolve();
+  assert.equal(calls, 1);
+  gate.resolve();
+  await worker.waitForIdle();
+  t.mock.timers.tick(60000);
+  await worker.waitForIdle();
+  assert.equal(calls, 2);
+  await worker.unregister();
+  t.mock.timers.tick(120000);
+  await Promise.resolve();
+  assert.equal(calls, 2);
+  await worker.start();
+  await worker.waitForIdle();
+  assert.equal(calls, 3);
+  await worker.unregister();
+});
