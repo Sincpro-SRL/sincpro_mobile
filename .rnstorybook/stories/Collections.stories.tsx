@@ -22,7 +22,6 @@ import { Collection, MemberDetails } from "../../examples/collections/Collection
 import {
   Account,
   collections,
-  localCollections,
   Member,
   Payment,
   seed,
@@ -58,17 +57,14 @@ function Demo({
   const [data] = useState(() => {
     const { payment, member, account } = seed(),
       feed = changeFeed();
-    const transport = localCollections(
-      {
-        payments: fixture(Payment, payment),
-        members: fixture(Member, member),
-        accounts: withAccount ? fixture(Account, account) : undefined,
-      },
-      feed,
-    );
+    const stores = {
+      payments: fixture(Payment, payment),
+      members: fixture(Member, member),
+      accounts: withAccount ? fixture(Account, account) : undefined,
+    };
     return {
       feed,
-      model: collections(transport, { approvalRequiresNetwork: !online }),
+      model: collections(stores, { approvalRequiresNetwork: !online }),
       paymentId: payment.uuid,
       memberId: member.uuid,
     };
@@ -88,25 +84,20 @@ function FailedPayments() {
       row.uuid = String(43 + index);
       row.memberId = member.uuid;
     });
-    const model = collections(
-      localCollections(
-        {
-          payments: {
-            ...fixture(Payment, payment),
-            get: async (id) => {
-              const row = payments.find((item) => item.uuid === id);
-              return row ? Payment.obj<Payment>(JSON.parse(row.asJSON())) : null;
-            },
-            save: async (row) => {
-              if (row.uuid === payment.uuid) throw new StaleAggregate("Versión anterior");
-              throw new DomainValidationError("Período cerrado");
-            },
-          },
-          members: fixture(Member, member),
+    const model = collections({
+      payments: {
+        ...fixture(Payment, payment),
+        get: async (id) => {
+          const row = payments.find((item) => item.uuid === id);
+          return row ? Payment.obj<Payment>(JSON.parse(row.asJSON())) : null;
         },
-        workspace.changes,
-      ),
-    );
+        save: async (row) => {
+          if (row.uuid === payment.uuid) throw new StaleAggregate("Versión anterior");
+          throw new DomainValidationError("Período cerrado");
+        },
+      },
+      members: fixture(Member, member),
+    });
     return payments.map((row) => model.approve.offer(row)!);
   });
   return (
@@ -133,12 +124,10 @@ function Modules() {
   const [demo] = useState(() => {
     const { payment, member } = seed();
     const runtime = createRuntime();
-    const model = collections(
-      localCollections(
-        { payments: fixture(Payment, payment), members: fixture(Member, member) },
-        runtime.changes,
-      ),
-    );
+    const model = collections({
+      payments: fixture(Payment, payment),
+      members: fixture(Member, member),
+    });
     const composer = createMobileComposer({
       runtime,
       modules: receiptModules(model),

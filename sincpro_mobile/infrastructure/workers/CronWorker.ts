@@ -32,7 +32,7 @@ export interface CronWorkerOpts {
 export class CronWorker {
   private stopFn?: () => void;
   private isRegistering = false;
-  private isExecuting = false;
+  private active?: Promise<boolean>;
   private registrationError?: Error;
 
   public readonly requiresAuth: boolean;
@@ -57,7 +57,12 @@ export class CronWorker {
 
   /** One run of the job with its activity events. Resolves false when the job failed. */
   runOnce(): Promise<boolean> {
-    return this.runWithEvents(this.job);
+    // Install the shared attempt before invoking the job or its activity listeners.
+    return (this.active ??= Promise.resolve()
+      .then(() => this.runWithEvents())
+      .finally(() => {
+        this.active = undefined;
+      }));
   }
 
   configure(opts: Partial<CronWorkerOpts>): void {
@@ -73,13 +78,13 @@ export class CronWorker {
    * @return {Promise<void>} A promise that resolves when the task registration process is complete.
    */
   async start() {
-    if (this.isRegistering) return;
+    if (this.isRegistering || this.stopFn) return;
     this.isRegistering = true;
 
     try {
       logger.info(`Schedule [every ${this.intervalMin} min]: task ${this.taskName}`);
       if (!this.runsInBackground) {
-        this.stopFn = this.createIntervalJob(this.job, this.intervalMin);
+        this.stopFn = this.createIntervalJob();
       } else {
         if (!TaskManager.isTaskDefined(this.taskName)) {
           logger.warn(
@@ -140,30 +145,21 @@ export class CronWorker {
     return this.registrationError;
   }
 
-  private createIntervalJob(
-    job: () => void | Promise<void>,
-    intervalMinutes: number,
-  ): () => void {
-    this.runWithEvents(job);
-    const id = setInterval(
-      () => {
-        this.runWithEvents(job);
-      },
-      intervalMinutes * 60 * 1000,
-    );
-
-    return () => {
-      clearInterval(id);
+  private createIntervalJob(): () => void {
+    const tick = () => {
+      void this.runOnce();
     };
+    const id = setInterval(tick, this.intervalMin * 60 * 1000);
+    tick();
+    return () => clearInterval(id);
   }
 
-  private async runWithEvents(job: () => void | Promise<void>): Promise<boolean> {
-    this.isExecuting = true;
+  private async runWithEvents(): Promise<boolean> {
     const startTime = Date.now();
     this.publish("running");
 
     try {
-      await Promise.resolve(job());
+      await this.job();
       const duration = Date.now() - startTime;
       logger.debug(`${this.taskName} completed successfully in ${duration}ms`);
       this.publish("succeeded");
@@ -174,8 +170,6 @@ export class CronWorker {
       logger.error(`${this.taskName} failed after ${duration}ms with error: ${errorMessage}`);
       this.publish("failed", errorMessage);
       return false;
-    } finally {
-      this.isExecuting = false;
     }
   }
 
@@ -195,19 +189,21 @@ export class CronWorker {
    * Timeout after 10 seconds to prevent infinite wait.
    */
   async waitForIdle(): Promise<void> {
-    if (!this.isExecuting) return;
-
-    const maxWait = 10000;
-    const checkInterval = 100;
-    let waited = 0;
-
-    while (this.isExecuting && waited < maxWait) {
-      await new Promise((resolve) => setTimeout(resolve, checkInterval));
-      waited += checkInterval;
-    }
-
-    if (this.isExecuting) {
-      logger.warn(`${this.taskName} waitForIdle timed out after 10s`);
+    const attempt = this.active;
+    if (!attempt) return;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        attempt,
+        new Promise<void>((resolve) => {
+          timeout = setTimeout(() => {
+            logger.warn(`${this.taskName} waitForIdle timed out after 10s`);
+            resolve();
+          }, 10000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timeout);
     }
   }
 }

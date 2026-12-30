@@ -1,11 +1,5 @@
 import type { BoundedContext } from "@sincpro/client-framework";
-import { operation } from "@sincpro/client-framework";
-import {
-  localOperation,
-  recordAction,
-  type RecordSession,
-  type RecordView,
-} from "@sincpro/mobile/records";
+import { recordAction, type RecordSession, type RecordView } from "@sincpro/mobile/records";
 import { testContext } from "@sincpro/mobile/testing";
 import { RecordScreen, type RecordScreenProps } from "@sincpro/mobile/ui/records";
 
@@ -72,14 +66,5 @@ recordAction(view, {
   // @ts-expect-error An action sees a Customer, never a field from another entity.
   run: (row) => row.invoiceId,
 });
-const approve = operation<{ id: string }, number>({
-  identity: "billing.Approve",
-  query: false,
-  entities: ["Payment"],
-  targets: { Payment: "id" },
-  role: "command",
-});
-// @ts-expect-error Service and contract must agree on the result.
-localOperation(approve, async (input) => input.id);
 // @ts-expect-error This view uses string keys.
 view.target(7);

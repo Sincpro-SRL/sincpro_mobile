@@ -264,8 +264,8 @@ decide whether the OS calls it at all. A background cron created later (outside 
 `DomainModule`) is defined on `start()` with a warning: it works in foreground only.
 
 The **`cron`** registry is a reconciler: `cron.sync(domains, auth, cronsByKey)` reconciles
-the running cron set, with the same domain + auth gates, calling `waitForIdle()` before
-unregistering. Example: `CHECK_NETWORK` runs every 2.5 min (setInterval path, no auth) and
+the running cron set, with the same domain + auth gates, unregistering a removed worker before
+calling `waitForIdle()` so no new interval starts during shutdown. Example: `CHECK_NETWORK` runs every 2.5 min (setInterval path, no auth) and
 feeds the `InternetIsUp/Down` signals that the delivery and the telemetry flush read.
 
 ---

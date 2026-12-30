@@ -60,8 +60,8 @@ class Cron {
 
     for (const cronWorker of this.currentCrons) {
       if (!desired.has(cronWorker)) {
-        await cronWorker.waitForIdle();
         await cronWorker.unregister();
+        await cronWorker.waitForIdle();
         removed++;
       }
     }

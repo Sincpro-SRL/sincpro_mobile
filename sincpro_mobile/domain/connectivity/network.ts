@@ -23,7 +23,7 @@ export interface NetworkStatus {
  *     connectivity: { check: async () => (await fetch(`${server}/health`)).ok }
  *
  * `check` is the app's proof (its server answers); without it, a network the phone says is
- * reachable is enough. A `check` that throws or does not answer means no internet.
+ * reachable is enough. A `check` that throws or does not answer within ten seconds means no internet.
  */
 export type ConnectivityConfig = {
   readonly check?: () => Promise<boolean>;

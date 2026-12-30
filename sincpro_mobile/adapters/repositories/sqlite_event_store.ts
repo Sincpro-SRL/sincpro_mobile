@@ -178,9 +178,9 @@ export class SqliteEventStore implements MessageStore {
   }
 
   /** Keeps a message waiting, with the label its class gives it then: what the screens show. */
-  async add(stored: StoredMessage): Promise<void> {
+  async add(stored: StoredMessage, cursor = DBCursor): Promise<void> {
     const label = this.labelOf(stored.envelope.name);
-    await DBCursor.mutateDatabase(
+    await cursor.mutateDatabase(
       `INSERT OR IGNORE INTO ${this.table} (${COLUMNS}) VALUES (${placeholders(16)})`,
       stored.envelope.id,
       stored.kind,

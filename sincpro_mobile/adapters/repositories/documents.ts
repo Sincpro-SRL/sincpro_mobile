@@ -34,6 +34,7 @@ import {
 } from "@sincpro/mobile/domain/entity/relations";
 import {
   applyAcknowledgement,
+  remoteCheckpoint,
   takeAcceptedWrite,
 } from "@sincpro/mobile/domain/entity/remote_sync";
 import type { Recorded } from "@sincpro/mobile/domain/events/recorded";
@@ -74,13 +75,14 @@ interface Remembered {
   createdAt: string;
   events: Recorded[];
   eventIds: string[];
+  checkpoints: (() => void)[];
 }
 
 interface Session {
   deliver: boolean;
   outboxes: Set<Outbox>;
   saving: Set<string>;
-  remembered: Map<string, Remembered>;
+  remembered: Map<Entity, Remembered>;
 }
 
 /** The alias a statement's rows are read under by `searchSql`. */
@@ -90,15 +92,27 @@ const IN_BATCH = 500;
 
 /** Related repositories and hook guards belong to the same unit of work. */
 export class RepositoryScope {
+  readonly rollback: (() => void)[] = [];
+  constructor(
+    readonly parent?: RepositoryScope,
+    readonly bindStore?: (store: DocumentStore) => DocumentStore,
+    readonly bindOutbox?: (outbox: Outbox) => Outbox,
+  ) {}
+  undo() {
+    for (const restore of this.rollback.reverse()) restore();
+    this.rollback.length = 0;
+  }
+
   readonly registry = new Map<Function, DocumentRepository<Entity>>();
   readonly hookRepos = new Set<DocumentRepository<Entity>>();
   of<T extends Entity>(type: AnyClass<T>): DocumentRepository<T> {
+    if (!this.registry.has(type) && this.parent) return this.parent.of(type).within(this);
     const found = this.registry.get(type);
     if (!found) throw new DomainAppError(`no document repository for ${type.name}`);
     return found as unknown as DocumentRepository<T>;
   }
 }
-const application = new RepositoryScope();
+export const applicationRepositories = new RepositoryScope();
 
 export class DocumentRepository<T extends Entity> {
   private readonly scope: RepositoryScope;
@@ -111,7 +125,7 @@ export class DocumentRepository<T extends Entity> {
     private readonly store: DocumentStore,
     private readonly options: RepositoryOptions<T> = {},
   ) {
-    this.scope = options.scope ?? application;
+    this.scope = options.scope ?? applicationRepositories;
     const { registry } = this.scope;
     if (registry.has(type)) {
       throw new DomainAppError(`document repository already registered for ${type.name}`);
@@ -119,14 +133,35 @@ export class DocumentRepository<T extends Entity> {
     registry.set(type, this as unknown as DocumentRepository<Entity>);
   }
 
+  within(scope: RepositoryScope): this {
+    if (scope.parent !== this.scope || !scope.bindStore)
+      throw new DomainAppError("Repository belongs to another unit of work");
+    const existing = scope.registry.get(this.type);
+    if (existing) return existing as unknown as this;
+    const store = scope.bindStore(this.store);
+    const outbox = this.options.outbox;
+    const view = Object.assign(Object.create(this) as this, {
+      store,
+      scope,
+      inflight: new Map(),
+      options: {
+        ...this.options,
+        scope,
+        outbox: outbox ? scope.bindOutbox!(outbox) : undefined,
+      },
+    });
+    scope.registry.set(this.type, view as unknown as DocumentRepository<Entity>);
+    return view;
+  }
+
   static reset(): void {
-    application.registry.clear();
-    application.hookRepos.clear();
+    applicationRepositories.registry.clear();
+    applicationRepositories.hookRepos.clear();
   }
 
   /** The document repository registered for `type`: the one `sqliteDocuments(type, …)` made. */
   static of<T extends Entity>(type: AnyClass<T>): DocumentRepository<T> {
-    return application.of(type);
+    return applicationRepositories.of(type);
   }
 
   async save(
@@ -344,20 +379,32 @@ export class DocumentRepository<T extends Entity> {
         `${entity.constructor.name} ${entity.uuid} is at version ${existing ? storedVersion(existing) : "none"}, not ${entity.version}`,
       );
     }
-    applyAcknowledgement(entity, remoteId);
-    const row: DocumentRow = {
-      uuid: entity.uuid,
-      version: entity.version,
-      data: documentData(entity),
-      columns: this.columnValues(entity),
+    const restoreRemote = remoteCheckpoint(entity);
+    const restoreSnapshot = isChangeTracked(entity) ? entity.changeCheckpoint() : undefined;
+    const restore = () => {
+      restoreRemote();
+      restoreSnapshot?.();
     };
-    const written = await this.store.update(row, entity.version);
-    if (!written) {
-      throw new StaleAggregate(
-        `${entity.constructor.name} ${entity.uuid} changed while it was acknowledged`,
-      );
+    try {
+      applyAcknowledgement(entity, remoteId);
+      const row: DocumentRow = {
+        uuid: entity.uuid,
+        version: entity.version,
+        data: documentData(entity),
+        columns: this.columnValues(entity),
+      };
+      const written = await this.store.update(row, entity.version);
+      if (!written) {
+        throw new StaleAggregate(
+          `${entity.constructor.name} ${entity.uuid} changed while it was acknowledged`,
+        );
+      }
+      if (isChangeTracked(entity)) entity.takeSnapshot();
+      if (this.scope.parent) this.scope.rollback.push(restore);
+    } catch (error) {
+      restore();
+      throw error;
     }
-    if (isChangeTracked(entity)) entity.takeSnapshot();
   }
 
   async pull(local: T | null, incoming: T): Promise<T> {
@@ -380,11 +427,15 @@ export class DocumentRepository<T extends Entity> {
         session = this.openSession(options);
         await work(session);
       });
-      this.schedule(session);
     } catch (error) {
       if (session) restoreSession(session);
       throw error;
     }
+    if (this.scope.parent && session) {
+      const committed = session;
+      this.scope.rollback.push(() => restoreSession(committed));
+    }
+    this.schedule(session);
   }
 
   private assertCanWrite(): void {
@@ -828,8 +879,13 @@ export class DocumentRepository<T extends Entity> {
 }
 
 function remember(session: Session, entity: Entity): void {
-  if (session.remembered.has(entity.uuid)) return;
-  session.remembered.set(entity.uuid, {
+  if (session.remembered.has(entity)) return;
+  session.remembered.set(entity, {
+    checkpoints: [
+      entity.heldCheckpoint(),
+      ...(isChangeTracked(entity) ? [entity.changeCheckpoint()] : []),
+      ...(entity instanceof RemoteEntity ? [remoteCheckpoint(entity)] : []),
+    ],
     entity,
     version: entity.version,
     updatedAt: entity.updatedAt,
@@ -841,6 +897,7 @@ function remember(session: Session, entity: Entity): void {
 
 function restoreSession(active: Session): void {
   for (const remembered of active.remembered.values()) {
+    for (const restore of remembered.checkpoints) restore();
     remembered.entity.version = remembered.version;
     remembered.entity.updatedAt = remembered.updatedAt;
     remembered.entity.createdAt = remembered.createdAt;
@@ -908,7 +965,7 @@ export function documents<T extends Entity, R extends DocumentRepository<T>>(
   type: EntityType<T>,
   spec: DocumentSpec<T, R>,
   store: (names: string[], integers: string[]) => DocumentStore,
-  scope = application,
+  scope = applicationRepositories,
 ): R {
   const columns = { ...(spec.columns ?? {}) };
   if (extendsRemote(type)) {

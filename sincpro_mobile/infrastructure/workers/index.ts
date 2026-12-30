@@ -5,3 +5,4 @@ export {
   CronWorkerOpts,
   defineBackgroundTask,
 } from "./CronWorker";
+export * from "./scheduled";

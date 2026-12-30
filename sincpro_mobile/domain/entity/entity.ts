@@ -225,6 +225,13 @@ export class Entity extends ValueObject implements IEntity {
     for (const item of source.recordedEvents()) this.stage(item.event);
   }
 
+  heldCheckpoint(): () => void {
+    const held = this._held;
+    return () => {
+      this._held = held;
+    };
+  }
+
   public noteHeld(): void {
     const held: Record<string, string[]> = {};
     for (const relation of relations(this)) {
