@@ -31,15 +31,25 @@ export class SqliteDocumentStore implements DocumentStore {
     readonly table: string,
     private readonly columnNames: readonly string[] = [],
     integerColumns: readonly string[] = [],
+    private readonly cursor = DBCursor,
   ) {
     assertIdentifier(table);
     for (const name of columnNames) assertIdentifier(name);
     this.integerColumns = new Set(integerColumns);
   }
 
+  within(cursor: typeof DBCursor) {
+    return new SqliteDocumentStore(
+      this.table,
+      this.columnNames,
+      [...this.integerColumns],
+      cursor,
+    );
+  }
+
   async read(uuid: string): Promise<DocumentRow | null> {
     await this.ensure();
-    const row = await DBCursor.getFirstAsync<Record<string, ColumnValue>>(
+    const row = await this.cursor.getFirstAsync<Record<string, ColumnValue>>(
       `SELECT ${this.selected()} FROM ${this.table} WHERE uuid = ?`,
       uuid,
     );
@@ -48,7 +58,7 @@ export class SqliteDocumentStore implements DocumentStore {
 
   readSync(uuid: string): DocumentRow | null {
     this.ensureSync();
-    const row = DBCursor.getFirstSync<Record<string, ColumnValue>>(
+    const row = this.cursor.getFirstSync<Record<string, ColumnValue>>(
       `SELECT ${this.selected()} FROM ${this.table} WHERE uuid = ?`,
       uuid,
     );
@@ -58,7 +68,7 @@ export class SqliteDocumentStore implements DocumentStore {
   async insert(row: DocumentRow): Promise<void> {
     await this.ensure();
     const names = this.names();
-    await DBCursor.mutateDatabase(
+    await this.cursor.mutateDatabase(
       `INSERT INTO ${this.table} (${names.join(", ")}) VALUES (${placeholders(names.length)})`,
       ...this.values(row),
     );
@@ -69,7 +79,7 @@ export class SqliteDocumentStore implements DocumentStore {
     const assignments = ["version", "data", ...this.columnNames]
       .map((name) => `${name} = ?`)
       .join(", ");
-    const result = await DBCursor.mutateDatabase(
+    const result = await this.cursor.mutateDatabase(
       `UPDATE ${this.table} SET ${assignments} WHERE uuid = ? AND version = ?`,
       row.version,
       row.data,
@@ -86,7 +96,7 @@ export class SqliteDocumentStore implements DocumentStore {
     const assignments = ["version", "data", ...this.columnNames]
       .map((name) => `${name} = excluded.${name}`)
       .join(", ");
-    await DBCursor.mutateDatabase(
+    await this.cursor.mutateDatabase(
       `INSERT INTO ${this.table} (${names.join(", ")}) VALUES (${placeholders(names.length)}) ON CONFLICT(uuid) DO UPDATE SET ${assignments}`,
       ...this.values(row),
     );
@@ -94,12 +104,12 @@ export class SqliteDocumentStore implements DocumentStore {
 
   async remove(uuid: string): Promise<void> {
     await this.ensure();
-    await DBCursor.mutateDatabase(`DELETE FROM ${this.table} WHERE uuid = ?`, uuid);
+    await this.cursor.mutateDatabase(`DELETE FROM ${this.table} WHERE uuid = ?`, uuid);
   }
 
   async list(): Promise<DocumentRow[]> {
     await this.ensure();
-    const rows = await DBCursor.getAllAsync<Record<string, ColumnValue>>(
+    const rows = await this.cursor.getAllAsync<Record<string, ColumnValue>>(
       `SELECT ${this.selected()} FROM ${this.table}`,
     );
     return rows.map((row) => toDocument(row, this.columnNames));
@@ -111,7 +121,7 @@ export class SqliteDocumentStore implements DocumentStore {
   ): Promise<DocumentRow[]> {
     await this.ensure();
     const select = selectStatement(compiled, from ?? this.table, this.selected());
-    const rows = await DBCursor.getAllAsync<Record<string, ColumnValue>>(
+    const rows = await this.cursor.getAllAsync<Record<string, ColumnValue>>(
       select.text,
       ...select.params,
     );
@@ -125,7 +135,7 @@ export class SqliteDocumentStore implements DocumentStore {
   ): Promise<number> {
     await this.ensure();
     const counting = countStatement(compiled, from ?? this.table, ceiling);
-    const row = await DBCursor.getFirstAsync<{ total: number }>(
+    const row = await this.cursor.getFirstAsync<{ total: number }>(
       counting.text,
       ...counting.params,
     );
@@ -139,7 +149,7 @@ export class SqliteDocumentStore implements DocumentStore {
   selectBySync(column: string, value: ColumnValue): DocumentRow[] {
     this.assertColumn(column);
     this.ensureSync();
-    const rows = DBCursor.getAllSync<Record<string, ColumnValue>>(
+    const rows = this.cursor.getAllSync<Record<string, ColumnValue>>(
       `SELECT ${this.selected()} FROM ${this.table} WHERE ${column} = ?`,
       value,
     );
@@ -147,11 +157,11 @@ export class SqliteDocumentStore implements DocumentStore {
   }
 
   inTransaction(): boolean {
-    return DBCursor.inTransaction();
+    return this.cursor.inTransaction();
   }
 
   transaction<T>(work: () => Promise<T>): Promise<T> {
-    return DBCursor.transaction(work);
+    return this.cursor.transaction(work);
   }
 
   private names(): string[] {
@@ -206,18 +216,18 @@ export class SqliteDocumentStore implements DocumentStore {
   }
 
   private async create(): Promise<void> {
-    const existing = await tableColumns(this.table);
+    const existing = await tableColumns(this.table, this.cursor);
     if (existing.length === 0) {
-      await DBCursor.execAsync(this.definition());
+      await this.cursor.execAsync(this.definition());
     } else {
       for (const column of missingColumns(existing, this.wanted())) {
-        await DBCursor.execAsync(
+        await this.cursor.execAsync(
           addColumnStatement(this.table, column.name, column.definition),
         );
       }
     }
     for (const name of this.columnNames) {
-      await DBCursor.execAsync(
+      await this.cursor.execAsync(
         `CREATE INDEX IF NOT EXISTS idx_${this.table}_${name} ON ${this.table} (${name})`,
       );
     }
@@ -225,18 +235,18 @@ export class SqliteDocumentStore implements DocumentStore {
 
   private ensureSync(): void {
     if (this.syncReady) return;
-    const existing = tableColumnsSync(this.table);
+    const existing = tableColumnsSync(this.table, this.cursor);
     if (existing.length === 0) {
-      DBCursor.mutateDatabaseSync(this.definition());
+      this.cursor.mutateDatabaseSync(this.definition());
     } else {
       for (const column of missingColumns(existing, this.wanted())) {
-        DBCursor.mutateDatabaseSync(
+        this.cursor.mutateDatabaseSync(
           addColumnStatement(this.table, column.name, column.definition),
         );
       }
     }
     for (const name of this.columnNames) {
-      DBCursor.mutateDatabaseSync(
+      this.cursor.mutateDatabaseSync(
         `CREATE INDEX IF NOT EXISTS idx_${this.table}_${name} ON ${this.table} (${name})`,
       );
     }

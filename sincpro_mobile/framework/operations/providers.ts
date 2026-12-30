@@ -45,6 +45,7 @@ export interface OperationProvider {
 function dispatch(
   providers: readonly OperationProvider[],
   unlisted?: OperationTransport,
+  required?: readonly RemoteOperation[],
 ): OperationTransport {
   const routes = new Map<
     string,
@@ -53,6 +54,18 @@ function dispatch(
   for (const { operations, transport } of providers)
     for (const operation of operations)
       register(routes, operation.identity, { operation, transport });
+  if (required) {
+    const contract = new Map<string, RemoteOperation>();
+    for (const operation of required) register(contract, operation.identity, operation);
+    for (const [identity, operation] of contract) {
+      const route = routes.get(identity);
+      if (!route) throw new OperationNotPublished(identity, "mobile");
+      verifyContract(operation, route.operation);
+    }
+    for (const identity of routes.keys()) {
+      if (!contract.has(identity)) throw new Error("Unexpected operation: " + identity);
+    }
+  }
   const publishedRoutes = [...routes.values()];
   const traced =
     (routes.size > 0 || unlisted !== undefined) &&
@@ -83,11 +96,12 @@ function dispatch(
   });
 }
 
-/** Explicit ownership. Unknown operations fail before any provider runs. */
+/** Pass the module contract to check exact coverage at composition, before the first call. */
 export function composeOperations(
   providers: readonly OperationProvider[],
+  required?: readonly RemoteOperation[],
 ): OperationTransport {
-  return dispatch(providers);
+  return dispatch(providers, undefined, required);
 }
 
 /** Move one operation at a time. A failed write must never fall through to a second backend. */

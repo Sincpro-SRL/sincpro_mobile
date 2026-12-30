@@ -229,3 +229,26 @@ test("starting twice installs one interval and slow ticks join the active job", 
   assert.equal(calls, 3);
   await worker.unregister();
 });
+
+test("an unanswered connectivity check releases the next cron attempt", async (t) => {
+  const { proven } = await import("@sincpro/mobile/adapters/Network.adapter");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const started = Promise.withResolvers<void>();
+  const first = Promise.withResolvers<boolean>();
+  const answers: boolean[] = [];
+  const worker = new CronWorker("PROBE", async () => {
+    answers.push(
+      await proven(async () => {
+        started.resolve();
+        return answers.length === 0 ? first.promise : true;
+      }),
+    );
+  });
+  const pending = worker.runOnce();
+  await started.promise;
+  t.mock.timers.tick(10000);
+  await pending;
+  await worker.runOnce();
+  first.resolve(true);
+  assert.deepEqual(answers, [false, true]);
+});

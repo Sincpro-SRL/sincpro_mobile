@@ -43,6 +43,7 @@ function printed(value: unknown, seen: Set<object>): string {
 }
 
 type Tracked = {
+  changeCheckpoint(): () => void;
   takeSnapshot(): void;
   recordChanges(): void;
 };
@@ -56,6 +57,15 @@ export function withChangeTracking<T extends Entity, C extends AnyClass<T>>(Base
     // eslint-disable-next-line @typescript-eslint/no-useless-constructor
     constructor(...args: any[]) {
       super(...args);
+    }
+
+    changeCheckpoint(): () => void {
+      const snapshot = this._changeSnapshot,
+        taken = this._snapshotTaken;
+      return () => {
+        this._changeSnapshot = snapshot;
+        this._snapshotTaken = taken;
+      };
     }
 
     takeSnapshot(): void {

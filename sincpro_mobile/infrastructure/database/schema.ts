@@ -20,15 +20,15 @@ export function addColumnStatement(
   return `ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`;
 }
 
-export async function tableColumns(table: string): Promise<string[]> {
+export async function tableColumns(table: string, cursor = DBCursor): Promise<string[]> {
   assertSqlIdentifier(table);
-  const rows = await DBCursor.getAllAsync<{ name: string }>(`PRAGMA table_info(${table})`);
+  const rows = await cursor.getAllAsync<{ name: string }>(`PRAGMA table_info(${table})`);
   return rows.map((row) => row.name);
 }
 
-export function tableColumnsSync(table: string): string[] {
+export function tableColumnsSync(table: string, cursor = DBCursor): string[] {
   assertSqlIdentifier(table);
-  const rows = DBCursor.getAllSync<{ name: string }>(`PRAGMA table_info(${table})`);
+  const rows = cursor.getAllSync<{ name: string }>(`PRAGMA table_info(${table})`);
   return rows.map((row) => row.name);
 }
 

@@ -34,7 +34,7 @@ export class NetworkAdapter {
     const ip = await Network.getIpAddressAsync();
     const reachable = (state.isConnected ?? false) && state.isInternetReachable !== false;
     return {
-      isConnected: reachable && (await this.proven()),
+      isConnected: reachable && (await proven(this.check)),
       isInternetReachable: state.isInternetReachable ?? null,
       type: state.type as NetworkType,
       ipAddress: ip ?? null,
@@ -54,14 +54,21 @@ export class NetworkAdapter {
     const subscription = Network.addNetworkStateListener(() => listener());
     return () => subscription.remove();
   }
+}
 
-  private async proven(): Promise<boolean> {
-    if (!this.check) return true;
-    try {
-      return await this.check();
-    } catch {
-      return false;
-    }
+/** An unanswered probe must release the current CHECK_NETWORK attempt. */
+export async function proven(check: ConnectivityConfig["check"]): Promise<boolean> {
+  if (!check) return true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const deadline = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), 10000);
+    });
+    return await Promise.race([check(), deadline]);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

@@ -113,10 +113,10 @@ export function shipping(
     [localOperation(shipment, ({ id }, { signal }) => read(id, signal))],
     changes,
   );
-  const transport = composeOperations([
-    { operations: [shipment], transport: local },
-    confirmation,
-  ]);
+  const transport = composeOperations(
+    [{ operations: [shipment], transport: local }, confirmation],
+    [shipment, confirm],
+  );
   return apiOf({ shipment, confirm }, transport);
 }
 
@@ -145,6 +145,7 @@ export function server(changes: ChangeFeed, endpoint: string) {
 ```
 
 - Elegir el proveedor al componer el flujo. Evitar cambiar el destino al perder conectividad durante una escritura. Un error no dispara un segundo intento en SQLite. Para lecturas locales tras una confirmación remota, actualizar la proyección antes del aviso o mover también la lectura al servidor.
+- El segundo argumento de `composeOperations` declara el contrato completo del módulo. Si falta una operación, sobra una o cambia su efecto, la composición falla antes de la primera llamada. Una lista vacía exige cero operaciones. Si se omite el contrato, la validación de cobertura se hace al llamar. La lista describe las rutas publicadas, sin comprobar la disponibilidad de red ni la aceptación de un cobro.
 - El transporte publicado decide el método y la ruta. Dos proveedores con la misma identidad se rechazan al componer. Una operación desconocida en `composeOperations` produce `OperationNotPublished`. En `routeOperations` lo que queda fuera de la lista sigue en el proveedor local.
 - El cliente infiere entrada y salida por operación. Al despachar se validan rol, lectura o escritura, entidades, campos destino, claves múltiples, generación de id y streaming. Estos metadatos no validan el contenido de un JSON. Para datos externos, usar un decodificador síncrono que reciba `unknown` y devuelva el tipo generado o lance un error.
 - `emptyCommandResponse` acepta `null` y el objeto vacío que devuelve JSON-RPC de Python para un Command sin respuesta. Aplicarlo solo al contrato que declara `null`. Si el decodificador falla después de una escritura, `failureOf` informa `unknown_outcome`. La cola móvil aparta el mensaje completo con motivo `INVALID_OPERATION_RESPONSE`, incluso si admite reintentos. El comprobante muestra `unknown`. El reintento genérico queda bloqueado. El caso de uso del proyecto decide cómo verificar el resultado. Otras pérdidas de respuesta siguen la política de Client Framework. Para ellas, el caso de uso debe consultar el estado antes de repetir o usar un servidor que garantice idempotencia.

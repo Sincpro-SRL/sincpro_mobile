@@ -310,3 +310,188 @@ test("screen instrumentation covers validation after an instrumented provider re
   assert.notEqual(screen, decoded);
   await assert.rejects(apiOf({ get }, screen).get({ id: 7 }), /Invalid response/);
 });
+
+test("a closed module validates every owner before a provider is called", () => {
+  let calls = 0;
+  const transport = localOperations([
+    localOperation(get, () => {
+      calls++;
+      return "name";
+    }),
+  ]);
+  const reads = { transport, operations: [get] };
+  const required = [get, edit];
+  assert.throws(() => composeOperations([reads], required), OperationNotPublished);
+  assert.throws(() => composeOperations([reads], []), /Unexpected operation: people.Get/);
+  assert.throws(() => composeOperations([reads, reads], required), /Duplicate operation/);
+  assert.throws(() => composeOperations([reads], [get, get]), /Duplicate operation/);
+  assert.throws(() => composeOperations([reads], [{ ...get, query: false }]), /Incompatible/);
+  assert.throws(
+    () => composeOperations([reads], [{ ...get, identity: " " }]),
+    /Missing operation identity/,
+  );
+  assert.equal(calls, 0);
+});
+
+test("a hybrid register keeps a lost authorization on the selected provider", async () => {
+  const prices = operation<{ sku: string }, string>({ ...get, identity: "pos.Price" });
+  const cash = operation<{ id: number }, string>({ ...edit, identity: "pos.RecordCash" });
+  const card = operation<{ id: number }, string>({ ...edit, identity: "pos.Authorize" });
+  const seen: string[] = [];
+  const local = localOperations([
+    localOperation(prices, () => "10.50"),
+    localOperation(cash, ({ id }) => {
+      seen.push("cash-" + id);
+      return "paid";
+    }),
+    localOperation(card, () => {
+      throw Error("unsafe fallback");
+    }),
+  ]);
+  const remote = localOperations([
+    localOperation(card, (_, options) => {
+      seen.push(options.idempotencyKey!);
+      throw Error("lost response");
+    }),
+  ]);
+  const contract = { prices, cash, card };
+  const api = apiOf(
+    contract,
+    composeOperations(
+      [
+        { transport: local, operations: [prices, cash] },
+        { transport: remote, operations: [{ ...card, rpc: { method: "pos.authorize" } }] },
+      ],
+      Object.values(contract),
+    ),
+  );
+  assert.equal(await api.prices({ sku: "1" }), "10.50");
+  assert.equal(await api.cash({ id: 1 }), "paid");
+  await assert.rejects(api.card({ id: 2 }, { idempotencyKey: "card-2" }), /lost response/);
+  assert.deepEqual(seen, ["cash-1", "card-2"]);
+});
+
+test("execution profiles validate ownership before starting a provider", async () => {
+  const { operationRuntime } = await import("@sincpro/mobile/operations");
+  let starts = 0;
+  const provider = {
+    name: "prices",
+    authority: "local" as const,
+    operations: [get],
+    transport: localOperations([localOperation(get, () => "local")]),
+    async start() {
+      starts++;
+    },
+  };
+  assert.throws(() => operationRuntime("online", [get], [provider]), /incompatible/);
+  assert.throws(
+    () => operationRuntime("offline", [get], [{ ...provider, authority: "remote" }]),
+    /incompatible/,
+  );
+  assert.throws(
+    () => operationRuntime("offline-first", [get], [{ ...provider, authority: "deferred" }]),
+    /query/,
+  );
+  assert.equal(starts, 0);
+  for (const [profile, authority] of [
+    ["offline", "local"],
+    ["offline-first", "replicated"],
+    ["online", "remote"],
+    ["hybrid", "local"],
+  ] as const) {
+    const runtime = operationRuntime(profile, [get], [{ ...provider, authority }]);
+    await Promise.all([runtime.start(), runtime.start()]);
+    assert.deepEqual(runtime.route(get.identity), { provider: "prices", authority });
+    assert.equal(await apiOf({ get }, runtime.transport).get({ id: 1 }), "local");
+    await runtime.stop();
+  }
+  assert.equal(starts, 4);
+});
+
+test("suspension drains accepted operations, rejects new ones and preserves the write result", async () => {
+  const { operationRuntime } = await import("@sincpro/mobile/operations");
+  const gate = Promise.withResolvers<string>();
+  const began = Promise.withResolvers<void>();
+  const events: string[] = [];
+  const runtime = operationRuntime(
+    "hybrid",
+    [edit],
+    [
+      {
+        name: "billing",
+        authority: "remote",
+        operations: [edit],
+        transport: localOperations([
+          localOperation(edit, () => {
+            began.resolve();
+            return gate.promise;
+          }),
+        ]),
+        async suspend() {
+          events.push("suspend");
+        },
+        async resume() {
+          events.push("resume");
+        },
+      },
+    ],
+  );
+  const api = apiOf({ edit }, runtime.transport);
+  const pay = () => api.edit({ id: 1, name: "payment" });
+  await assert.rejects(pay(), /idle/);
+  await runtime.start();
+  const pending = pay();
+  await began.promise;
+  const suspended = runtime.suspend();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(runtime.health().active, 1);
+  await assert.rejects(pay(), /suspending/);
+  assert.deepEqual(events, []);
+  gate.resolve("accepted");
+  assert.equal(await pending, "accepted");
+  await suspended;
+  await assert.rejects(pay(), /suspended/);
+  await runtime.resume();
+  assert.deepEqual(events, ["suspend", "resume"]);
+  await runtime.stop();
+});
+
+test("failed startup keeps operations closed and allows ordered recovery", async () => {
+  const { operationRuntime } = await import("@sincpro/mobile/operations");
+  const stopped: string[] = [];
+  let fail = true;
+  const base = { authority: "local" as const, transport: localOperations([]) };
+  const runtime = operationRuntime(
+    "offline",
+    [],
+    [
+      {
+        ...base,
+        name: "db",
+        operations: [],
+        async stop() {
+          stopped.push("db");
+        },
+      },
+      {
+        ...base,
+        name: "engine",
+        operations: [],
+        async start() {
+          if (fail) throw Error("migration");
+        },
+        async stop() {
+          stopped.push("engine");
+        },
+      },
+    ],
+  );
+  await assert.rejects(runtime.start(), /migration/);
+  assert.equal(runtime.health().phase, "failed");
+  await runtime.stop();
+  assert.deepEqual(stopped, ["engine", "db"]);
+  fail = false;
+  await runtime.start();
+  assert.equal(runtime.health().phase, "ready");
+  await runtime.stop();
+});
