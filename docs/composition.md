@@ -1,157 +1,24 @@
 # Varias entidades en una pantalla móvil
 
-Una ficha puede tener un pago, un socio, una cuenta opcional y una lista de cuotas. Cada agregado conserva su versión y su borrador. El host decide por dónde se entra, qué puede ver el usuario y adónde se navega. El [ejemplo ejecutable de cobranza](../examples/collections/README.md) incluye la pantalla, el modelo local, el cambio de transporte y las pruebas sobre SQLite.
+Una ficha puede tener un pago, un socio, una cuenta opcional y una lista de cuotas. Cada agregado conserva su versión y su borrador. El host decide por dónde se entra, qué puede ver el usuario y adónde se navega. El [ejemplo ejecutable de cobranza](../examples/collections/README.md) incluye la pantalla, el modelo local, la inyección del cliente y las pruebas sobre SQLite.
 
 ## Elegir el punto de entrada
 
-| Necesidad                                                              | Empezar con                                                                                 |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| CRUD de un agregado con secciones, errores y siguiente/anterior        | [RecordScreen y RecordSession](records.md)                                                  |
-| Servicios existentes con Commands                                      | `defineRecords` o `localRecords` para lecturas del contexto común                           |
-| Un cliente generado, SQLite con servicios propios u otra API asíncrona | `recordsFromService` con `read`, `search`, `write`, `key` y `draft`                         |
-| Varias entidades o una pantalla propia                                 | `recordView`, `RecordWorkspace` y los hooks de `@sincpro/mobile/ui/records`                 |
-| La misma operación hoy en el teléfono y después en un servidor         | `localOperation`, `localOperations` y `routeOperations` junto a `apiOf` de Client Framework |
+| Necesidad                                                              | Empezar con                                                                     |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| CRUD de un agregado con secciones, errores y siguiente/anterior        | [RecordScreen y RecordSession](records.md)                                      |
+| Servicios existentes con Commands                                      | `defineRecords` o `localRecords` para lecturas del contexto común               |
+| Un cliente generado, SQLite con servicios propios u otra API asíncrona | `recordsFromService` con `read`, `search`, `write`, `key` y `draft`             |
+| Varias entidades o una pantalla propia                                 | `recordView`, `RecordWorkspace` y los hooks de `@sincpro/mobile/ui/records`     |
+| Aprobación local o remota                                              | El mismo Command y un Feature con el cliente generado como dependencia opcional |
 
 Mantener la definición de datos estable por sesión. Cada `recordView` nombra una entidad con contexto, por ejemplo `people.Member`. Una clave identifica una instancia dentro de esa vista. No mezclar claves numéricas y textuales en un mismo contrato. Se distinguen en el editor, pero Client serializa las claves del canal de cambios como texto. Varias vistas de la misma instancia comparten la lectura y deben compartir el mismo objeto `records`.
 
-## Backend local y cambio por operación
+## Casos de uso locales y cliente generado
 
-Usar los descriptores publicados por el cliente generado cuando existan. Este ejemplo mínimo define uno para un proyecto que recién empieza. Se conserva la firma del cliente y la opción de inyectar cualquier `OperationTransport`.
+La ficha despacha un Command al bounded context. El Feature de aprobación usa el repositorio para un pago local. Para una aprobación remota el host inyecta el cliente generado en el contexto. Si falla la llamada, el caso de uso propaga el error y conserva la clave de idempotencia. La pantalla sigue usando el mismo Command.
 
-```ts
-import {
-  apiOf,
-  changeFeed,
-  operation,
-  type OperationTransport,
-} from "@sincpro/client-framework";
-import { localOperation, localOperations, routeOperations } from "@sincpro/mobile/operations";
-
-const approve = operation<{ id: string; version: number }, void>({
-  identity: "billing.Approve",
-  query: false,
-  role: "command",
-  entities: ["billing.Payment"],
-  targets: { "billing.Payment": "id" },
-  rest: { method: "POST", path: "/payments/{id}/approve" },
-});
-
-export function billing(
-  save: (id: string, version: number) => Promise<void>,
-  server?: OperationTransport,
-) {
-  const changes = changeFeed();
-  const local = localOperations(
-    [localOperation(approve, ({ id, version }) => save(id, version))],
-    changes,
-  );
-  const transport = server ? routeOperations(local, server, [approve]) : local;
-  return { changes, api: apiOf({ approve }, transport) };
-}
-```
-
-- El binding llama a un servicio, un `boundedContext.execute` o un repositorio local. Valida datos, permisos y versión en el caso de uso. El transporte no genera tablas ni transforma DTOs en entidades. Si el backend devuelve JSON, decodificarlo al entrar al servicio. El ejemplo usa `obj` para sus documentos sencillos.
-- El mapa se construye por `identity`. Las identidades han de ser únicas y coincidir en entrada y salida. Los descriptores locales controlan las invalidaciones. Las lecturas aceptan `signal`. La cancelación en curso depende del adaptador. El transporte no revierte una escritura ya confirmada.
-- Para migrar, inyectar un transporte REST o JSON-RPC configurado por el host y elegir qué operaciones publica. Un error remoto llega al llamador. Reintentar una escritura ambigua exige una clave idempotente que también respete el servicio. Si la lectura sigue en SQLite, aplicar la respuesta en la proyección local antes de anunciar, o enrutar también las lecturas. Cambiar de transporte por sí solo no sincroniza réplicas.
-- Inyectar el mismo `changeFeed()` en los transportes y workspaces de una cuenta. Si escribe el transporte, usar `announcesWrites: true` en `recordView`. Si escribe la sesión directamente, la vista anuncia por defecto. Las acciones con `command` anuncian su destino por defecto si la vista no lo hace. En una acción con `run` declarar `affects` cuando el servicio no anuncie. Evitar anuncios duplicados. Una lista escucha por entidad porque un cambio puede alterar la pertenencia al filtro.
-
-## Operaciones independientes de la pantalla
-
-El punto de entrada `@sincpro/mobile/operations` funciona sin React, Expo, SQLite ni el compositor. El host crea un proveedor por origen y comparte un canal de cambios por cuenta. El dominio expresa qué necesita. El adaptador traduce los nombres, formatos y errores del servicio. Las rutas HTTP, credenciales y decisiones de sincronización se quedan en el host o en su paquete de integración.
-
-| Necesidad                                   | Qué implementar                                                                                                                                                               |
-| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Aplicación offline sin servidor             | Vincular cada operación con `localOperation` y ejecutar el caso de uso local. El repositorio confirma la transacción.                                                         |
-| Aplicación con una API o SDK propios        | En fichas, implementar `RecordService`. En operaciones, inyectar un `OperationTransport` y validar la respuesta del proveedor cuando difiera del contrato.                    |
-| Backend Python Sincpro                      | Exportar `sincpro.client-contract/1`, generar el cliente con `sincpro-client generate` e importar sus `operations` y `clientOf`. La generación ocurre fuera del bundle móvil. |
-| Lecturas locales y algunos comandos remotos | Usar `routeOperations` para mover operaciones de a una. Con varios proveedores y una lista cerrada, usar `composeOperations`.                                                 |
-| Impresora, escáner o SDK de un ERP          | Definir un puerto de dominio e inyectar el adaptador en el bounded context. Si solo la app lo necesita, mantenerlo en su módulo.                                              |
-
-### Un flujo con varios proveedores
-
-El siguiente ejemplo declara operaciones para una app que empezó sin backend. Con un cliente generado, usar las referencias publicadas y reemplazar `apiOf(descripcion, transporte)` por `clientOf(transporte)`. El identificador de una operación usa el nombre del bounded context de Python. El método JSON-RPC puede usar otro nombre.
-
-```ts
-import {
-  apiOf,
-  type ChangeFeed,
-  jsonRpcOperations,
-  operation,
-} from "@sincpro/client-framework";
-import {
-  composeOperations,
-  type OperationProvider,
-  emptyCommandResponse,
-  localOperation,
-  localOperations,
-  withResponseDecoder,
-} from "@sincpro/mobile/operations";
-
-type Shipment = { id: string; version: number };
-const shipment = operation<{ id: string }, Shipment>({
-  identity: "shipping.QueryGetShipment",
-  role: "get",
-  query: true,
-  entities: ["Shipment"],
-  targets: {},
-});
-const confirm = operation<{ shipment_id: string; version: number }, null>({
-  identity: "shipping.CommandConfirmShipment",
-  role: "command",
-  query: false,
-  entities: ["Shipment"],
-  targets: { Shipment: "shipment_id" },
-  rpc: { method: "shipping.confirm_shipment" },
-});
-
-export function shipping(
-  changes: ChangeFeed,
-  read: (id: string, signal?: AbortSignal) => Promise<Shipment>,
-  confirmation: OperationProvider,
-) {
-  const local = localOperations(
-    [localOperation(shipment, ({ id }, { signal }) => read(id, signal))],
-    changes,
-  );
-  const transport = composeOperations(
-    [{ operations: [shipment], transport: local }, confirmation],
-    [shipment, confirm],
-  );
-  return apiOf({ shipment, confirm }, transport);
-}
-
-export function offline(
-  changes: ChangeFeed,
-  save: (id: string, version: number) => Promise<void>,
-) {
-  const transport = localOperations(
-    [
-      localOperation(confirm, async ({ shipment_id, version }) => {
-        await save(shipment_id, version);
-        return null;
-      }),
-    ],
-    changes,
-  );
-  return { operations: [confirm], transport };
-}
-
-export function server(changes: ChangeFeed, endpoint: string) {
-  return {
-    operations: [withResponseDecoder(confirm, emptyCommandResponse)],
-    transport: jsonRpcOperations({ endpoint, changes }),
-  };
-}
-```
-
-- Elegir el proveedor al componer el flujo. Evitar cambiar el destino al perder conectividad durante una escritura. Un error no dispara un segundo intento en SQLite. Para lecturas locales tras una confirmación remota, actualizar la proyección antes del aviso o mover también la lectura al servidor.
-- El segundo argumento de `composeOperations` declara el contrato completo del módulo. Si falta una operación, sobra una o cambia su efecto, la composición falla antes de la primera llamada. Una lista vacía exige cero operaciones. Si se omite el contrato, la validación de cobertura se hace al llamar. La lista describe las rutas publicadas, sin comprobar la disponibilidad de red ni la aceptación de un cobro.
-- El transporte publicado decide el método y la ruta. Dos proveedores con la misma identidad se rechazan al componer. Una operación desconocida en `composeOperations` produce `OperationNotPublished`. En `routeOperations` lo que queda fuera de la lista sigue en el proveedor local.
-- El cliente infiere entrada y salida por operación. Al despachar se validan rol, lectura o escritura, entidades, campos destino, claves múltiples, generación de id y streaming. Estos metadatos no validan el contenido de un JSON. Para datos externos, usar un decodificador síncrono que reciba `unknown` y devuelva el tipo generado o lance un error.
-- `emptyCommandResponse` acepta `null` y el objeto vacío que devuelve JSON-RPC de Python para un Command sin respuesta. Aplicarlo solo al contrato que declara `null`. Si el decodificador falla después de una escritura, `failureOf` informa `unknown_outcome`. La cola móvil aparta el mensaje completo con motivo `INVALID_OPERATION_RESPONSE`, incluso si admite reintentos. El comprobante muestra `unknown`. El reintento genérico queda bloqueado. El caso de uso del proyecto decide cómo verificar el resultado. Otras pérdidas de respuesta siguen la política de Client Framework. Para ellas, el caso de uso debe consultar el estado antes de repetir o usar un servidor que garantice idempotencia.
-- Al inyectar el transporte o el cliente como dependencia de un Feature, Client Framework propaga contexto, traza y señal por ejecución. Una lectura que termina tras la cancelación descarta la respuesta. La cancelación no revierte una escritura confirmada. Un aviso del transporte remoto pide releer y puede llegar después de un rechazo. Para saber si se entregó una operación, consultar su estado durable.
-
-Para instrumentar llamadas directas de una pantalla con `screensOperations`, envolver una sola vez el transporte compuesto con proveedores sin instrumentar. La composición conserva la marca de instrumentación cuando todas las rutas ya están instrumentadas y ninguna agrega un decodificador. Si hay decodificadores, la traza exterior incluye la validación. Combinar una traza exterior y proveedores ya instrumentados puede generar trazas anidadas.
+El ejemplo de cobranza muestra la integración con `recordsFromService`. El workspace publica los cambios después del guardado. Cuando el servidor acepta un pago, actualizar la proyección local antes de refrescar la ficha.
 
 ### Recuperar una escritura sin duplicarla
 
@@ -167,7 +34,7 @@ Para una respuesta ilegible tras una escritura, el proveedor puede haber aplicad
 
 Storybook → Framework → Actividad → Verificar entrega en Android. [Resultado por verificar](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/docs/images/operations/verify.png) y [fallo con reintento](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/docs/images/operations/retry.png).
 
-La prueba de paquete regenera un cliente desde el contrato de envíos exportado por Python. Verifica tipos, ejecución local, JSON-RPC en memoria y las claves de los cambios. Para regenerar también el contrato y ejecutar el gateway Python en proceso, usar `make test-python-contract PYTHON=/ruta/al/entorno/bin/python` desde el repositorio del framework móvil con `sincpro-framework` instalado en ese entorno. La suite normal usa el contrato guardado y funciona sin Python.
+La prueba de paquete regenera un cliente desde el contrato de envíos exportado por Python. Verifica tipos, inyección en un Feature, JSON-RPC en memoria y las claves de los cambios. Para regenerar también el contrato y ejecutar el gateway Python en proceso, usar `make test-python-contract PYTHON=/ruta/al/entorno/bin/python` desde el repositorio del framework móvil con `sincpro-framework` instalado en ese entorno. La suite normal usa el contrato guardado y funciona sin Python.
 
 ## Componer la pantalla
 

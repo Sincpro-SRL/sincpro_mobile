@@ -40,7 +40,7 @@ build:
 
 # Optional. Run with a Python environment that has sincpro-framework installed.
 test-python-contract: build
-	@MOBILE_CONTRACT_PYTHON="$(or $(PYTHON),python3)" node --test tests/package/operations.test.mjs
+	@MOBILE_CONTRACT_PYTHON="$(or $(PYTHON),python3)" node --test tests/package/generated-client.test.mjs
 
 test-example:
 	@npx tsc -p tests/package/tsconfig.json

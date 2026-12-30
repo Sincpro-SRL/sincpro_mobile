@@ -25,6 +25,7 @@ import { OnPrintImageRequested } from "../../sincpro_mobile/entrypoints/queue/pr
 import {
   DomainNetworkError,
   DomainValidationError,
+  InvalidOperationResponse,
   PrinterNotSelected,
   PrinterUnavailable,
   RepeatableFailure,
@@ -599,36 +600,23 @@ test("a connectivity signal without an envelope does not settle an unrelated rec
 });
 
 test("a queued write with an unreadable answer waits for reconciliation instead of replaying", async () => {
-  const { apiOf, operation } = await import("@sincpro/client-framework");
-  const { composeOperations, localOperation, localOperations, withResponseDecoder } =
-    await import("@sincpro/mobile/operations");
   const { storedRecordDelivery } =
     await import("@sincpro/mobile/entrypoints/ui/record_delivery");
-  const confirm = operation<{ order: string }, string>({
-    identity: "shipping.CommandConfirmShipment",
-    query: false,
-    role: "command",
-    entities: ["Shipment"],
-    targets: { Shipment: "order" },
-  });
   const committed: string[] = [];
-  const service = localOperations([
-    localOperation(confirm, (input) => {
-      committed.push(input.order);
-      return "malformed";
-    }),
-  ]);
-  const transport = composeOperations([
-    {
-      transport: service,
-      operations: [
-        withResponseDecoder(confirm, () => {
-          throw new Error("unreadable result");
-        }),
-      ],
+  const client = {
+    async confirm(
+      { order }: { order: string },
+      { idempotencyKey }: { idempotencyKey?: string | null },
+    ): Promise<string> {
+      assert.ok(idempotencyKey);
+      committed.push(order);
+      throw new InvalidOperationResponse(
+        "shipping.CommandConfirmShipment",
+        true,
+        new Error("unreadable result"),
+      );
     },
-  ]);
-  const client = apiOf({ confirm }, transport);
+  };
   const shippingBoundedContext = new BoundedContext("shipping");
   class CommandConfirmShipment extends Command<string> {
     static readonly requiresNetwork = true;

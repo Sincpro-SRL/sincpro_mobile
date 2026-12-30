@@ -5,17 +5,16 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 
-import { changeFeed, failureOf, jsonRpcOperations } from "@sincpro/client-framework";
-import { generatedFilesOf } from "@sincpro/client-framework/codegen";
 import {
-  composeOperations,
-  emptyCommandResponse,
-  localOperation,
-  localOperations,
-  withResponseDecoder,
-} from "@sincpro/mobile/operations";
-
-test("one generated Python contract works locally and over JSON-RPC with the same typed client", async (context) => {
+  BoundedContext,
+  changeFeed,
+  Command,
+  failureOf,
+  jsonRpcOperations,
+  servicesWith,
+} from "@sincpro/client-framework";
+import { generatedFilesOf } from "@sincpro/client-framework/codegen";
+test("a Feature uses the generated Python client directly over JSON-RPC", async (context) => {
   const contract = JSON.parse(
     await readFile(new URL("../contracts/shipping.contract.json", import.meta.url), "utf8"),
   );
@@ -45,22 +44,14 @@ test("one generated Python contract works locally and over JSON-RPC with the sam
   await writeFile(
     consumer,
     `
-    import {clientOf, operations} from "./adapters/generated/client";
-    import {localOperation, localOperations, withResponseDecoder} from "@sincpro/mobile/operations";
-    const confirm = operations.CommandConfirmShipment;
-    const transport = localOperations([localOperation(confirm, (command) => {
-      const version: number = command.version;
-      return null;
-    })]);
-    const client = clientOf(transport);
-    // @ts-expect-error the response decoder must produce the generated answer
-    withResponseDecoder(confirm, () => "approved");
+    import {clientOf} from "./adapters/generated/client";
+    import {jsonRpcOperations} from "@sincpro/client-framework";
+    const client = clientOf(jsonRpcOperations({endpoint:"https://shipping.invalid/rpc"}));
+    const answer: Promise<null> = client.shipment.confirm({shipment_id:"1",version:5});
     // @ts-expect-error Python requires the version
     client.shipment.confirm({shipment_id:"1"});
-    // @ts-expect-error the mobile implementation must return the same answer as Python
-    localOperation(confirm, () => "approved");
-    // @ts-expect-error a handler cannot demand a field absent from this contract
-    localOperation(confirm, (command: { password: string }) => null);
+    // @ts-expect-error the version is numeric
+    client.shipment.confirm({shipment_id:"1",version:"5"});
   `,
   );
   const ts = (await import("typescript")).default;
@@ -84,7 +75,7 @@ test("one generated Python contract works locally and over JSON-RPC with the sam
     join(directory, "adapters/package.json"),
     JSON.stringify({ type: "module" }),
   );
-  const { operations, clientOf } = await import(
+  const { clientOf } = await import(
     pathToFileURL(join(directory, "adapters/generated/client.ts")).href
   );
   const changes = changeFeed();
@@ -92,17 +83,6 @@ test("one generated Python contract works locally and over JSON-RPC with the sam
   changes.follow((change) => observed.push(change));
   const command = { shipment_id: "0123456789ab7cde8123456789abcdef", version: 5 };
   const idempotencyKey = "confirm-5";
-  const confirm = operations.CommandConfirmShipment;
-  const local = localOperations(
-    [
-      localOperation(confirm, (input, options) => {
-        assert.deepEqual(input, command);
-        assert.equal(options.idempotencyKey, idempotencyKey);
-        return null;
-      }),
-    ],
-    changes,
-  );
   const remote = jsonRpcOperations({
     endpoint: "https://shipping.invalid/rpc",
     changes,
@@ -121,18 +101,32 @@ test("one generated Python contract works locally and over JSON-RPC with the sam
       return Response.json({ jsonrpc: "2.0", id: body.id, result: {} });
     },
   });
-  for (const transport of [local, remote]) {
-    const operation =
-      transport === remote ? withResponseDecoder(confirm, emptyCommandResponse) : confirm;
-    const client = clientOf(composeOperations([{ operations: [operation], transport }]));
-    assert.equal(await client.shipment.confirm(command, { idempotencyKey }), null);
-    if (python && transport === remote)
-      await assert.rejects(
-        client.shipment.confirm({ ...command, shipment_id: "invalid" }, { idempotencyKey }),
-        (error) => error.code === -32602 && failureOf(error).kind === "invalid",
-      );
+  const shippingBoundedContext = new BoundedContext("shipping");
+  shippingBoundedContext.addDependency("client", clientOf(remote));
+  class CommandConfirmShipment extends Command {
+    constructor(input) {
+      super();
+      this.input = input;
+    }
   }
-  assert.equal(observed.length, python ? 3 : 2);
-  assert.deepEqual(observed[0], observed[1]);
+  const { Feature } = servicesWith();
+  shippingBoundedContext.feature(CommandConfirmShipment)(
+    class ConfirmShipment extends Feature {
+      async execute({ input }) {
+        // The Python gateway serializes None as an empty object. This command has no payload.
+        const reply = await this.client.shipment.confirm(input, { idempotencyKey });
+        assert.deepEqual(reply, {});
+      }
+    },
+  );
+  await shippingBoundedContext.execute(new CommandConfirmShipment(command));
+  if (python)
+    await assert.rejects(
+      shippingBoundedContext.execute(
+        new CommandConfirmShipment({ ...command, shipment_id: "invalid" }),
+      ),
+      (error) => error.code === -32602 && failureOf(error).kind === "invalid",
+    );
+  assert.equal(observed.length, python ? 2 : 1);
   assert.deepEqual(observed[0].keys, { Shipment: [command.shipment_id] });
 });

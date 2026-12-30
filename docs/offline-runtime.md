@@ -1,52 +1,6 @@
-# Composing an offline register
+# An offline register with Commands and Features
 
-Use the generated contract to declare every operation the module needs at startup.
-Provide only the dependencies the selected profile needs. A provider can implement
-one group of operations and share a transport with another group.
-
-| Profile       | Accepted authorities        |
-| ------------- | --------------------------- |
-| offline       | local                       |
-| online        | remote                      |
-| offline-first | local, replicated, deferred |
-| hybrid        | all four                    |
-
-A local sale is final here. A replicated sale is final here with delivery pending.
-A deferred request waits for another system to accept it. A remote payment requires
-the provider's confirmation. The declarations validate routing. The provider implements
-persistence, delivery and conflict policy. Never infer settlement from a route or
-automatically submit a lost payment response to a second engine.
-
-```ts
-import { apiOf, type Operation, type OperationTransport } from "@sincpro/client-framework";
-import { operationRuntime } from "@sincpro/mobile/operations";
-
-declare const price: Operation<{ sku: string }, string>;
-declare const cash: Operation<{ sale: string }, string>;
-declare const authorize: Operation<{ sale: string }, string>;
-declare const catalog: OperationTransport;
-declare const sales: OperationTransport;
-declare const payments: OperationTransport;
-
-const runtime = operationRuntime(
-  "hybrid",
-  [price, cash, authorize],
-  [
-    { name: "catalog", authority: "replicated", operations: [price], transport: catalog },
-    { name: "register", authority: "local", operations: [cash], transport: sales },
-    { name: "payments", authority: "remote", operations: [authorize], transport: payments },
-  ],
-);
-await runtime.start();
-const client = apiOf({ price, cash, authorize }, runtime.transport);
-```
-
-The host starts providers in order. Call suspend when leaving the foreground,
-resume on return and stop before switching accounts. Await these transitions.
-Suspension and shutdown drain calls already accepted. Configure bounded provider
-timeouts. On startup failure, stop before retrying. Stop runs in reverse order and
-also visits the provider whose startup failed. Inspect runtime.health() for phase,
-profile, active call count and opened providers. No credentials or DTOs appear there.
+A screen dispatches a Command. Its Feature can use a local repository or an injected generated client. ApplicationServices coordinate Features. See the [collections example](../examples/collections/model.ts) for both paths.
 
 ## A closing in one SQLite transaction
 

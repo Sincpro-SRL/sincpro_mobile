@@ -185,7 +185,6 @@
     "./services": "./dist/services/index.js",
     "./composer": "./dist/composer.js",
     "./ui/composer": "./dist/ui/composer/index.js",
-    "./operations": "./dist/operations.js",
     "./documents": "./dist/documents.js",
     "./records": "./dist/records.js",
     "./testing": "./dist/testing.js",

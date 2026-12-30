@@ -2,25 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { changeFeed } from "@sincpro/client-framework";
-import {
-  localOperation,
-  localOperations,
-  RecordActionScope,
-  RecordWorkspace,
-  routeOperations,
-} from "@sincpro/mobile/records";
+import { RecordActionScope, RecordWorkspace } from "@sincpro/mobile/records";
 import { MemoryDocumentDatabase } from "@sincpro/mobile/testing/sqlite";
 
-import {
-  Account,
-  approvePayment,
-  collections,
-  documentStore,
-  localCollections,
-  Member,
-  Payment,
-  seed,
-} from "./model";
+import { Account, collections, documentStore, Member, Payment, seed } from "./model";
 
 async function fixture() {
   const db = new MemoryDocumentDatabase();
@@ -38,15 +23,13 @@ async function fixture() {
     members: documentStore(Member, ports.members),
     accounts: documentStore(Account, ports.accounts),
   };
-  const feed = changeFeed(),
-    transport = localCollections(stores, feed);
+  const feed = changeFeed();
   return {
     ports,
     stores,
     feed,
-    transport,
     rows,
-    model: collections(transport),
+    model: collections(stores),
     workspace: new RecordWorkspace(feed),
   };
 }
@@ -69,7 +52,7 @@ test("offline collection, versioned allocation, approval and independent member 
   assert.equal(member.snapshot().draft?.name, "María");
   assert.equal(await member.save(), true);
   workspace.dispose();
-  const reopened = collections(localCollections(stores, changeFeed()));
+  const reopened = collections(stores);
   const saved = await reopened.payments.records.read(first.uuid);
   assert.equal(saved.approved, true);
   assert.equal(
@@ -101,20 +84,19 @@ test("two independent aggregates and an optional account, a stale approval canno
   workspace.dispose();
 });
 test("a host can transfer approval to a server that updates the read model, without changing the screen", async () => {
-  const { workspace, transport, rows, feed, ports } = await fixture();
+  const { workspace, stores, rows, feed, ports } = await fixture();
   let sent = 0;
-  const remote = localOperations(
-    [
-      localOperation(approvePayment, async (input, options) => {
+  const model = collections(stores, {
+    client: {
+      async approvePayment(input, options) {
         sent++;
-        assert.ok(options.idempotencyKey);
-        await transport.call(approvePayment, input, options);
-      }),
-    ],
-    changeFeed(),
-  );
-  const model = collections(routeOperations(transport, remote, [approvePayment]), {
-    approvalRequiresNetwork: true,
+        assert.equal(options.idempotencyKey, `approve-${input.id}-${input.version}`);
+        const row = await ports.payments.get(input.id);
+        assert.ok(row);
+        row.approve();
+        await ports.payments.save(row);
+      },
+    },
   });
   const session = await workspace.open(model.payments, rows.payment.uuid);
   const offer = model.approve.offer(session.snapshot().record!)!;
@@ -158,4 +140,22 @@ test("a fresh installment offer clears only its own prior conflict after a new v
   );
   next.dispose();
   account.abort();
+});
+
+test("a lost server answer never approves through the local repository", async () => {
+  const { stores, workspace, rows, ports } = await fixture();
+  let calls = 0;
+  const model = collections(stores, {
+    client: {
+      async approvePayment() {
+        calls++;
+        throw new Error("lost response");
+      },
+    },
+  });
+  const payment = await workspace.open(model.payments, rows.payment.uuid);
+  assert.equal(await workspace.run(model.approve.offer(payment.snapshot().record!)!), false);
+  assert.equal(calls, 1);
+  assert.equal((await ports.payments.get(rows.payment.uuid))?.approved, false);
+  workspace.dispose();
 });
