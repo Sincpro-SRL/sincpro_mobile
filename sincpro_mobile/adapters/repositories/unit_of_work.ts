@@ -24,6 +24,7 @@ export interface DocumentUnit {
 /** Bind every participating store and the event outbox to the same connection. */
 export async function sqliteUnitOfWork<T>(
   work: (unit: DocumentUnit) => Promise<T>,
+  beforeCommit?: () => void,
 ): Promise<T> {
   let scope: RepositoryScope | undefined;
   let delivery: Outbox | undefined;
@@ -50,7 +51,7 @@ export async function sqliteUnitOfWork<T>(
       );
       scope = unit;
       return work({ sql, repository: (type) => unit.of(type) });
-    });
+    }, beforeCommit);
   } catch (error) {
     scope?.undo();
     throw error;

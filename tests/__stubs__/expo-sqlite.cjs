@@ -45,3 +45,16 @@ class SQLiteDatabase {
 exports.SQLiteDatabase = SQLiteDatabase;
 exports.openDatabaseSync = () => new SQLiteDatabase();
 exports.openDatabaseAsync = async () => new SQLiteDatabase();
+SQLiteDatabase.prototype.serializeSync = function () {
+  return this.db.serialize();
+};
+SQLiteDatabase.prototype.closeSync = function () {
+  this.db.close();
+};
+exports.deserializeDatabaseSync = (bytes) => {
+  const clone = new SQLiteDatabase();
+  clone.db.deserialize(bytes);
+  return clone;
+};
+exports.backupDatabaseSync = ({ sourceDatabase, destDatabase }) =>
+  destDatabase.db.deserialize(sourceDatabase.serializeSync());

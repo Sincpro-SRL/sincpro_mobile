@@ -37,5 +37,11 @@ if __name__ == "__main__":
     if sys.argv[2] == "export":
         export_client_contract(gateway, directory)
     else:
-        reply = gateway.handle(json.load(sys.stdin))
-        (directory / "reply.json").write_text(json.dumps(reply), encoding="utf-8")
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "examples" / "python"))
+        from sincpro_mobile_runtime import MobileRuntime
+
+        request = json.load(sys.stdin)
+        runtime = MobileRuntime(lambda: gateway, dict)
+        runtime.start()
+        reply = runtime.dispatch(request["body"], request["key"])
+        (directory / "reply.json").write_text(reply, encoding="utf-8")

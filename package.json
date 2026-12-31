@@ -20,6 +20,7 @@
     "docs/sqlite-amounts.md",
     "docs/composer.md",
     "examples/composer",
+    "examples/python/sincpro_mobile_runtime.py",
     "examples/collections",
     "examples/customers"
   ],
@@ -189,6 +190,8 @@
     "./composer": "./dist/composer.js",
     "./ui/composer": "./dist/ui/composer/index.js",
     "./documents": "./dist/documents.js",
+    "./offline": "./dist/offline.js",
+    "./python": "./dist/python.js",
     "./records": "./dist/records.js",
     "./testing": "./dist/testing.js",
     "./testing/sqlite": "./dist/testing/sqlite.js",
