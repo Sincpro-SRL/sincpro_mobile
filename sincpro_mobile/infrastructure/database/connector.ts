@@ -86,6 +86,7 @@ export function sqliteTransaction<T>(
 /** Internal cursor for adapters which also prepare tables in this transaction. */
 export function onConnection<T>(
   work: (transaction: SqliteTransaction, cursor: typeof DBCursor) => T | Promise<T>,
+  beforeCommit?: () => void,
 ): Promise<T> {
   return dbLock.runExclusive(async () => {
     const db = getDatabaseSync();
@@ -145,6 +146,7 @@ export function onConnection<T>(
       const result = await work(transaction, cursor);
       if (failed || writing)
         throw new DomainAppError("Incomplete repository write in SQLite transaction");
+      beforeCommit?.();
       db.execSync("COMMIT;");
       return result;
     } catch (error) {
@@ -330,4 +332,9 @@ function queries(
       });
     },
   };
+}
+
+/** Snapshot operations are synchronous while holding the same lock as document writes. */
+export function snapshotConnection<T>(work: (db: SQLiteDatabase) => T) {
+  return dbLock.runExclusive(() => work(getDatabaseSync()));
 }

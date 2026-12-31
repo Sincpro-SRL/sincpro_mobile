@@ -84,3 +84,57 @@ attempt cannot settle a replacement. Bound each batch to the lease time and rech
 current() before each effect. A lease cannot cancel an already dispatched payment.
 Consumers must deduplicate effects. jobStatus(scope, task) reports the last attempt.
 Exact OS wake times and uninterrupted background execution are never assumed.
+
+## Offline operators and reconciliation
+
+Use the APIs below from `@sincpro/mobile/offline` in a module that requires authentication. Standalone applications without users can continue using the ordinary unit of work.
+
+```ts
+import {
+  OfflineSession,
+  type Operator,
+  Replica,
+  prepareReplica,
+} from "@sincpro/mobile/offline";
+
+enum Permission {
+  Sync = "sync",
+}
+
+declare const owner: Operator;
+declare function verifyLocally(owner: Operator): Promise<{
+  company: string;
+  register: string;
+  user: string;
+  permissions: Permission[];
+  expiresAt?: number;
+}>;
+
+const session = new OfflineSession(verifyLocally);
+await prepareReplica();
+await session.unlock(owner);
+const replica = new Replica(session.require(Permission.Sync, owner), "stock");
+const { cursor, conflicts } = await replica.status();
+```
+
+Provision the local account through the host. Verify identity against a device credential and return the authorized company, register, user, permissions and optional expiry in epoch milliseconds. Keep credentials out of the DTOs. Start locked on restart. Call `lock()` on logout, suspension or revocation and refresh the grant on reconnection. Every Feature must call `require` with the original owner of the work, including queued Commands. Use `authorizedUnit` for writes. Locking invalidates outstanding grants.
+
+Use one installation per data owner unless the host enforces isolation for every business row, file and job. The session scopes replica metadata. It does not filter raw SQL, repositories or arbitrary queue handlers.
+
+Fetch pages outside SQLite. Pass `{after, cursor, entries: [{id, value}]}` to `replica.apply`. The first page starts at null. Each movement needs an immutable ID across downloads. Use the callback's unit for every effect. Return a conflict with a record key and reason to keep a local edit. For RemoteEntity use `reconcileDocument(unit.repository(Product), uuid, incoming)`, with null for a tombstone. Map IDs within the account before applying changes. Import only clean DTOs without pending events. Resolve the conflict through `replica.resolve(id, decide)` with the aggregate's policy. An exception keeps the conflict pending.
+
+When enrolling an existing register, upload its existing movements through the outbox with their original IDs. Acknowledge only the version sent. Establish a consistent baseline with the server before applying deltas. Replaying a server echo under a different ID can count it twice.
+
+## Backup and recovery
+
+Use `saveBackup` from the same Command for a manual request and a scheduled job. Supply an authorized grant, an Expo AES key, SQLite user_version and a synchronous `belongsTo` check covering the entire database. The archive contains every table, including pending messages. Keep external attachments and credentials separate. Only use this whole-database export for a single authorized installation. Keep a protected recovery copy of the key outside that device.
+
+A destination stages a new archive, reads it back, then publishes it atomically with its verification time. Retain the last good archive if staging fails. Compare that time with the backup interval when displaying overdue work. Snapshot creation and verification use memory proportional to the database size and hold the SQLite lock during the copy. Schedule them outside checkout.
+
+On a clean device, authenticate the original owner and recover the key before bootstrap. Call `restoreBackup(options, archive)` before creating any tables. Recovery rejects nonempty installations, mismatched owners and schema versions. Keep the old device inactive after recovery and reconcile outstanding effects with their original IDs. A backup represents one point in time.
+
+## Optional Python binding
+
+Pass the generated contract and the host's asynchronous native module to `pythonGateway(runtime, contract)` from `@sincpro/mobile/python`, then pass the result to the generated `clientOf`. The [CPython entry point](../examples/python/sincpro_mobile_runtime.py) accepts a bootstrap function that migrates the application's tables and returns an RpcGateway, and a function that checks the current operator on each call. Dispatch on a serial worker. Deduplicate writes in the application using the supplied idempotency key. Cancellation stops dispatch before it starts. Reconcile a lost reply before retrying.
+
+The npm package contains the binding and Python example. The host still needs native CPython binaries, a module exposing start and dispatch, and a development build. The desktop contract test invokes Python as a subprocess to exercise the gateway without a server. It does not validate a phone build.

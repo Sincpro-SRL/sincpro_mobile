@@ -14,7 +14,8 @@ import {
   servicesWith,
 } from "@sincpro/client-framework";
 import { generatedFilesOf } from "@sincpro/client-framework/codegen";
-test("a Feature uses the generated Python client directly over JSON-RPC", async (context) => {
+import { pythonGateway } from "@sincpro/mobile/python";
+test("a Feature uses the generated Python client through the embedded JSON-RPC binding", async (context) => {
   const contract = JSON.parse(
     await readFile(new URL("../contracts/shipping.contract.json", import.meta.url), "utf8"),
   );
@@ -83,24 +84,40 @@ test("a Feature uses the generated Python client directly over JSON-RPC", async 
   changes.follow((change) => observed.push(change));
   const command = { shipment_id: "0123456789ab7cde8123456789abcdef", version: 5 };
   const idempotencyKey = "confirm-5";
-  const remote = jsonRpcOperations({
-    endpoint: "https://shipping.invalid/rpc",
-    changes,
-    async fetch(_url, request) {
-      const body = JSON.parse(request.body);
+  let starts = 0;
+  const runtime = {
+    async start() {
+      starts++;
+    },
+    async dispatch(text, key) {
+      const body = JSON.parse(text);
       assert.equal(body.method, "shipping.confirm_shipment");
       assert.equal(body.params.version, command.version);
-      assert.equal(new Headers(request.headers).get("Idempotency-Key"), idempotencyKey);
+      assert.equal(key, idempotencyKey);
       if (python) {
-        gateway("call", request.body);
-        return Response.json(
-          JSON.parse(await readFile(join(directory, "reply.json"), "utf8")),
-        );
+        gateway("call", JSON.stringify({ body: text, key }));
+        return readFile(join(directory, "reply.json"), "utf8");
       }
+      assert.deepEqual(body.params, command);
+      return JSON.stringify({ jsonrpc: "2.0", id: body.id, result: {} });
+    },
+  };
+  const [remote] = await Promise.all([
+    pythonGateway(runtime, contract, changes),
+    pythonGateway(runtime, contract, changes),
+  ]);
+  assert.equal(starts, 1);
+  const http = jsonRpcOperations({
+    endpoint: "https://shipping.invalid/rpc",
+    changes: changeFeed(),
+    async fetch(_, request) {
+      assert.equal(new Headers(request.headers).get("Idempotency-Key"), idempotencyKey);
+      const body = JSON.parse(request.body);
       assert.deepEqual(body.params, command);
       return Response.json({ jsonrpc: "2.0", id: body.id, result: {} });
     },
   });
+  assert.deepEqual(await clientOf(http).shipment.confirm(command, { idempotencyKey }), {});
   const shippingBoundedContext = new BoundedContext("shipping");
   shippingBoundedContext.addDependency("client", clientOf(remote));
   class CommandConfirmShipment extends Command {
@@ -129,4 +146,39 @@ test("a Feature uses the generated Python client directly over JSON-RPC", async 
     );
   assert.equal(observed.length, python ? 2 : 1);
   assert.deepEqual(observed[0].keys, { Shipment: [command.shipment_id] });
+});
+
+test("bootstrap retries, unpublished calls and cancellation never dispatch, and a lost write stays unknown", async () => {
+  const contract = { bindings: { rpc: { confirm: { method: "shipping.confirm" } } } };
+  let calls = 0,
+    starts = 0;
+  const runtime = {
+    async start() {
+      if (++starts === 1) throw Error("migrations");
+    },
+    async dispatch() {
+      calls++;
+      return '{"jsonrpc":"2.0","id":-1,"result":true}';
+    },
+  };
+  await assert.rejects(pythonGateway(runtime, contract), /migrations/);
+  const gateway = await pythonGateway(runtime, contract);
+  const confirm = {
+    identity: "shipping.Confirm",
+    query: false,
+    entities: [],
+    targets: {},
+    rpc: { method: "shipping.confirm" },
+  };
+  await assert.rejects(gateway.call({ ...confirm, rpc: { method: "other" } }, {}));
+  await assert.rejects(gateway.call(confirm, {}, { signal: AbortSignal.abort() }), {
+    name: "AbortError",
+  });
+  assert.equal(calls, 0);
+  await assert.rejects(
+    gateway.call(confirm, {}),
+    (error) => failureOf(error).kind === "unknown_outcome",
+  );
+  assert.equal(calls, 1);
+  assert.equal(starts, 2);
 });

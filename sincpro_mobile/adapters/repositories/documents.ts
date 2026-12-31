@@ -82,6 +82,7 @@ interface Remembered {
 }
 
 interface Session {
+  importing?: boolean;
   changes: PendingChanges;
   deliver: boolean;
   outboxes: Set<Outbox>;
@@ -419,9 +420,16 @@ export class DocumentRepository<T extends Entity> {
     if (!(incoming instanceof RemoteEntity) || (local && !(local instanceof RemoteEntity))) {
       throw new DomainAppError("only a remote document can be pulled");
     }
-    const decision = reconcile(local, incoming);
-    if (decision.write !== "keep") await this.save(decision.entity as T);
-    return decision.entity as T;
+    if (local?.isDirty) return local;
+    const target = local ?? incoming;
+    await this.commit({ deliver: false }, async (session) => {
+      session.importing = true;
+      remember(session, target);
+      const decision = reconcile(local, incoming);
+      if (decision.write !== "keep")
+        await this.persistIn(decision.entity as T, "save", session);
+    });
+    return target;
   }
 
   private async commit(
@@ -469,13 +477,15 @@ export class DocumentRepository<T extends Entity> {
       await this.runHooks(hooks, creating ? "before_create" : "before_update", entity);
       assertChecks(entity);
       await this.cascade(entity, kind, session);
-      if (isChangeTracked(entity)) entity.recordChanges();
+      if (!session.importing && isChangeTracked(entity)) entity.recordChanges();
     } else {
       await this.runHooks(hooks, "before_save", entity);
       await this.cascade(entity, kind, session);
     }
     await this.writeRow(entity, kind === "upsert");
     session.changes.add(this.options.changes, entity.uuid);
+    if (session.importing && entity.recordedEvents().length)
+      throw new DomainAppError("A pulled document cannot enqueue local events");
     await this.flush(entity, session);
     entity.noteHeld();
     if (isChangeTracked(entity)) entity.takeSnapshot();
