@@ -151,6 +151,14 @@ test("a new device runs the retired migrations as no-ops and gets only the store
   );
   assert.deepEqual(
     tables.map((one) => one.name),
-    ["settings", "spans_queue", "stored_events", "telemetry_queue"],
+    [
+      "mobile_conflict",
+      "mobile_receipt",
+      "mobile_replica",
+      "settings",
+      "spans_queue",
+      "stored_events",
+      "telemetry_queue",
+    ],
   );
 });

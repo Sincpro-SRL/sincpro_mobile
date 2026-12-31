@@ -74,6 +74,23 @@ function parsed<T>(text: string | null, fallback: T): T {
   }
 }
 
+function deliveryFailures(text: string): DeliveryFailure[] {
+  const failures = parsed<DeliveryFailure[] | null>(text, null);
+  if (
+    Array.isArray(failures) &&
+    failures.every((failure) => typeof failure?.kind === "string")
+  )
+    return failures;
+  return [
+    {
+      boundedContext: "queue",
+      kind: "unknown_outcome",
+      reason: "INVALID_DELIVERY_HISTORY",
+      message: "Delivery history is unreadable. Reconcile before retrying.",
+    },
+  ];
+}
+
 function placeholders(count: number): string {
   return Array.from({ length: count }, () => "?").join(", ");
 }
@@ -405,13 +422,13 @@ export class SqliteEventStore implements MessageStore {
       attempts: row.attempts,
       retryAt: row.retry_at,
       reached: parsed<string[]>(row.reached, []),
-      failures: parsed<DeliveryFailure[]>(row.failures, []),
+      failures: deliveryFailures(row.failures),
       answer: parsed<JsonValue | null>(row.answer, null),
     };
   }
 
   private record(row: EventRow): EventRecord {
-    const failures = parsed<DeliveryFailure[]>(row.failures, []);
+    const failures = deliveryFailures(row.failures);
     return {
       id: row.id,
       kind: row.kind as MessageKind,

@@ -15,6 +15,8 @@ import {
 } from "@sincpro/client-framework";
 import { generatedFilesOf } from "@sincpro/client-framework/codegen";
 import { pythonGateway } from "@sincpro/mobile/python";
+
+import { embeddedRuntime } from "../contracts/embed/worker.mjs";
 test("a Feature uses the generated Python client through the embedded JSON-RPC binding", async (context) => {
   const contract = JSON.parse(
     await readFile(new URL("../contracts/shipping.contract.json", import.meta.url), "utf8"),
@@ -181,4 +183,102 @@ test("bootstrap retries, unpublished calls and cancellation never dispatch, and 
   );
   assert.equal(calls, 1);
   assert.equal(starts, 2);
+});
+
+test("the generated POS client and the Python gateway share the SQLite checkout scenario", async (context) => {
+  const python = process.env.MOBILE_CONTRACT_PYTHON;
+  const scenario = JSON.parse(
+    await readFile(new URL("../../examples/pos/scenario.json", import.meta.url), "utf8"),
+  );
+  const contract = JSON.parse(
+    await readFile(new URL("../contracts/pos.contract.json", import.meta.url), "utf8"),
+  );
+  const directory = await mkdtemp(join(process.cwd(), ".pos-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  function invoke(action, input) {
+    execFileSync(python, ["-B", "tests/contracts/pos.py", directory, action], {
+      input,
+      timeout: 60000,
+    });
+  }
+  if (python) {
+    invoke("export");
+    assert.deepEqual(
+      JSON.parse(await readFile(join(directory, "pos.contract.json"), "utf8")),
+      contract,
+    );
+  }
+  for (const [name, source] of Object.entries(generatedFilesOf(contract))) {
+    const path = join(directory, name);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, source);
+  }
+  await writeFile(
+    join(directory, "adapters/package.json"),
+    JSON.stringify({ type: "module" }),
+  );
+  const { clientOf } = await import(
+    pathToFileURL(join(directory, "adapters/generated/client.ts")).href
+  );
+  const calls = [];
+  const embedded = process.env.MOBILE_EMBEDDED === "1";
+  const runtime = embedded
+    ? embeddedRuntime(context, directory, python)
+    : {
+        async start() {},
+        async dispatch(body, key) {
+          const request = JSON.parse(body);
+          calls.push(request.method);
+          if (!python)
+            return JSON.stringify({
+              jsonrpc: "2.0",
+              id: request.id,
+              result: scenario.closing,
+            });
+          invoke("call", JSON.stringify({ body, key }));
+          return readFile(join(directory, "reply.json"), "utf8");
+        },
+      };
+  const client = clientOf(await pythonGateway(runtime, contract, changeFeed()));
+  if (embedded) {
+    await runtime.start();
+    await assert.rejects(
+      runtime.dispatch('{"jsonrpc":"2.0","id":1,"method":"unpublished","params":{}}', null),
+      /dispatch failed/,
+    );
+  }
+  const { sku, price, laterPrice, closing } = scenario;
+  if (!python) {
+    assert.deepEqual(await client.close({ id: closing.id }), closing);
+    assert.deepEqual(calls, ["pos.close"]);
+    return;
+  }
+  await assert.rejects(
+    client.price({ sku }),
+    (error) => failureOf(error).kind === "not_found",
+  );
+  await client.setPrice({ sku, amount: price });
+  const receipts = [];
+  for (const sale of scenario.sales) {
+    const answer = await client.sell({ ...sale, sku }, { idempotencyKey: sale.id });
+    assert.deepEqual(answer, { ...sale, sku, number: receipts.length + 1, units: "1500" });
+    receipts.push(answer);
+  }
+  await client.setPrice({ sku, amount: laterPrice });
+  assert.equal((await client.price({ sku })).units, "2000");
+  assert.deepEqual(await client.sale({ id: receipts[0].id }), receipts[0]);
+  assert.deepEqual(await client.sell({ ...scenario.sales[0], sku }), receipts[0]);
+  await assert.rejects(
+    client.sell({ ...scenario.sales[0], sku, payment: "card" }),
+    (error) => failureOf(error).kind === "conflict",
+  );
+  for (let i = 0; i < 2; i++)
+    assert.deepEqual(
+      await client.close({ id: closing.id }, { idempotencyKey: closing.id }),
+      closing,
+    );
+  await assert.rejects(
+    client.close({ id: "empty" }),
+    (error) => failureOf(error).kind === "invalid",
+  );
 });

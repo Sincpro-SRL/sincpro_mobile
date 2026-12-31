@@ -7,6 +7,7 @@ import {
   eventFrom,
   failureOf,
   type Handled,
+  loggerAdapter,
   type Message,
   type MessageQueue,
   type MessageStore,
@@ -34,6 +35,7 @@ import {
   showsDelivery,
 } from "@sincpro/mobile/domain/events";
 import { storedMessageOf } from "@sincpro/mobile/infrastructure/events/stored";
+import { errorAttributes } from "@sincpro/mobile/infrastructure/logger";
 import {
   type ActivityStatus,
   publishActivity,
@@ -95,6 +97,7 @@ class EventDelivery implements MessageQueue {
   private session = false;
   private started = false;
   private config: EventsConfig = {};
+  private stopFollowingOperator?: () => void;
 
   /** Publishes events outside a run: the head of their own flow. */
   readonly publisher = new Publisher(this);
@@ -114,7 +117,13 @@ class EventDelivery implements MessageQueue {
    * what waits now.
    */
   configure(config: EventsConfig = {}): void {
+    this.stopFollowingOperator?.();
     this.config = config;
+    this.stopFollowingOperator = config.operatorSession?.subscribe(() => {
+      void this.drain().catch((error) =>
+        loggerAdapter.error("Queue drain failed", errorAttributes(error)),
+      );
+    });
     this.listen(this.subscriber);
   }
 
@@ -149,7 +158,9 @@ class EventDelivery implements MessageQueue {
   /** Stores `event` with its envelope, then delivers what waits. */
   async put(event: DomainEvent | RemoteEvent, envelope: Envelope): Promise<void> {
     await eventStore.add(storedMessageOf("event", event, envelope));
-    void this.drain().catch(() => undefined);
+    void this.drain().catch((error) =>
+      loggerAdapter.error("Queue drain failed", errorAttributes(error)),
+    );
   }
 
   /**
@@ -158,7 +169,9 @@ class EventDelivery implements MessageQueue {
    */
   async send(command: AnyCommand | RemoteCommand, envelope: Envelope): Promise<void> {
     await eventStore.add(storedMessageOf("command", command, envelope));
-    void this.drain().catch(() => undefined);
+    void this.drain().catch((error) =>
+      loggerAdapter.error("Queue drain failed", errorAttributes(error)),
+    );
   }
 
   /**
@@ -246,7 +259,19 @@ class EventDelivery implements MessageQueue {
    * (`NETWORK_DOWN`) needs it, whatever it declared.
    */
   private ready(subscriber: Subscriber, stored: StoredMessage): boolean {
-    const needs = deliveryNeedsOf(this.declarationOf(subscriber, stored));
+    if (requiresReconciliation(stored.failures)) return false;
+    const declared = this.declarationOf(subscriber, stored);
+    if (declared.requiresOperator) {
+      const payload = stored.payload;
+      if (
+        !payload ||
+        typeof payload !== "object" ||
+        !("owner" in payload) ||
+        !this.config.operatorSession?.owns(payload.owner)
+      )
+        return false;
+    }
+    const needs = deliveryNeedsOf(declared);
     const cut = stored.failures.some((failure) => failure.reason === NETWORK_DOWN);
     return (!(needs.network || cut) || this.online) && (!needs.session || this.session);
   }

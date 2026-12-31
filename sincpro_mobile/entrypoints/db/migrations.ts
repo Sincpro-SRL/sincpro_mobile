@@ -1,5 +1,6 @@
 import { IMigration } from "@sincpro/mobile/domain/database";
 import { addColumnIfMissing, DBCursor } from "@sincpro/mobile/infrastructure/database";
+import { replicaMigration } from "@sincpro/mobile/infrastructure/database/replica";
 
 export enum DATABASE_TABLES {
   SETTINGS = "settings",
@@ -240,6 +241,19 @@ const MIGRATIONS: IMigration[] = [
     name: "stored_events_labels",
     tables: [DATABASE_TABLES.STORED_EVENTS],
     migrationFn: addLabelColumns,
+  },
+  replicaMigration,
+  {
+    name: "stored_events_reconcile_unknown",
+    tables: [DATABASE_TABLES.STORED_EVENTS],
+    migrationFn: () =>
+      DBCursor.execAsync(`UPDATE stored_events SET state='set_aside',retry_at=NULL,settled_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+      WHERE state='pending' AND CASE
+        WHEN NOT json_valid(failures) THEN 1
+        WHEN json_type(failures)<>'array' THEN 1
+        ELSE EXISTS (SELECT 1 FROM json_each(stored_events.failures)
+          WHERE CASE WHEN type<>'object' THEN 1 ELSE coalesce(json_extract(value,'$.kind'),'unknown_outcome')='unknown_outcome' END)
+      END`),
   },
 ];
 

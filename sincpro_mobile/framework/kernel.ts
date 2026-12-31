@@ -151,11 +151,13 @@ export class Kernel {
   async restartDatabase(): Promise<void> {
     loggerAdapter.warn("Restarting database");
     const plan = resetPlan(this.migrations(), this.persistedTables());
-    for (const table of plan.drop) {
-      loggerAdapter.info(`Dropping table: ${table}`);
-      await DBCursor.execAsync(`DROP TABLE IF EXISTS ${table}`);
-    }
-    await forgetMigrations(plan.forget);
+    await DBCursor.transaction(async () => {
+      for (const table of plan.drop) {
+        loggerAdapter.info(`Dropping table: ${table}`);
+        await DBCursor.execAsync(`DROP TABLE IF EXISTS ${table}`);
+      }
+      await forgetMigrations(plan.forget);
+    });
     await this.runMigrations();
   }
 }

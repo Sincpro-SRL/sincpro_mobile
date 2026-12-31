@@ -91,6 +91,10 @@ test("replay and interrupted pages preserve movement totals, account isolation a
     { after: "b", cursor: "c", entries: [{ id: "remove", value: 1 }] },
     async () => ({ record: "stock", reason: "dirty" }),
   );
+  await assert.rejects(
+    replica.rebuild(async () => assert.fail("must not reset")),
+    /Resolve conflicts/,
+  );
   assert.equal((await replica.status()).conflicts.length, 1);
   await assert.rejects(
     replica.resolve("remove", async () => {
@@ -198,4 +202,108 @@ test("importing a document with a pending local event aborts the page without ec
   assert.equal(await sales.get(sale.uuid), null);
   await sales.save(sale);
   assert.equal(sale.isDirty, true);
+});
+
+test("operators share movement receipts and rebuilding stock resets exactly its checkpoint", async () => {
+  await prepareReplica();
+  await DBCursor.execAsync(
+    "CREATE TABLE shared_inventory(q INTEGER); INSERT INTO shared_inventory VALUES(10)",
+  );
+  const session = new OfflineSession<Permission>(async (identity) => ({
+    ...identity,
+    permissions: [Permission.SYNC],
+  }));
+  const page = {
+    after: null,
+    cursor: "sales-1",
+    entries: [
+      { id: "tablet-1", value: 3 },
+      { id: "phone-1", value: 4 },
+    ],
+  };
+  const apply = (replica: Replica) =>
+    replica.apply(page, async ({ sql: tx }, q) => {
+      tx.run(sql`UPDATE shared_inventory SET q=q-${q}`);
+    });
+  const inventory = async () =>
+    (await DBCursor.getFirstAsync<{ q: number }>("SELECT q FROM shared_inventory"))!.q;
+  await session.unlock(owner);
+  const first = new Replica(session.require(Permission.SYNC, owner), "inventory");
+  assert.equal(await apply(first), PageResult.APPLIED);
+  const bob = { ...owner, user: "bob" };
+  await session.unlock(bob);
+  const second = new Replica(session.require(Permission.SYNC, bob), "inventory");
+  assert.equal(await apply(second), PageResult.REPLAY);
+  assert.equal(await inventory(), 3);
+  await assert.rejects(
+    second.rebuild(async ({ sql: tx }) => {
+      tx.run(sql`UPDATE shared_inventory SET q=10`);
+      throw Error("reset");
+    }),
+    /reset/,
+  );
+  assert.equal(await inventory(), 3);
+  assert.equal(await apply(second), PageResult.REPLAY);
+  await second.rebuild(async ({ sql: tx }) => {
+    tx.run(sql`UPDATE shared_inventory SET q=10`);
+  });
+  assert.equal(await apply(second), PageResult.APPLIED);
+  assert.equal(await inventory(), 3);
+});
+
+test("legacy per-operator receipts survive a migration even when opaque cursors differ", async () => {
+  await prepareReplica();
+  for (const user of ["ana", "bob"]) {
+    const stream = JSON.stringify([
+      JSON.stringify([owner.company, owner.register, user]),
+      "legacy",
+    ]);
+    await DBCursor.mutateDatabase("INSERT INTO mobile_replica VALUES(?,?,1)", stream, user);
+    for (const id of [user, "same"])
+      await DBCursor.mutateDatabase("INSERT INTO mobile_receipt VALUES(?,?)", stream, id);
+  }
+  await prepareReplica();
+  await prepareReplica();
+  const session = new OfflineSession<Permission>(async (identity) => ({
+    ...identity,
+    permissions: [Permission.SYNC],
+  }));
+  await session.unlock(owner);
+  const replica = new Replica(session.require(Permission.SYNC, owner), "legacy");
+  assert.equal((await replica.status()).cursor, null);
+  const applied: string[] = [];
+  await replica.apply(
+    {
+      after: null,
+      cursor: "baseline",
+      entries: ["ana", "bob", "same", "new"].map((id) => ({ id, value: id })),
+    },
+    async (_, id) => {
+      applied.push(id);
+    },
+  );
+  assert.deepEqual(applied, ["new"]);
+});
+
+test("migration rolls back incompatible legacy conflicts without losing either decision", async () => {
+  await prepareReplica();
+  for (const user of ["ana", "bob"]) {
+    const stream = JSON.stringify([
+      JSON.stringify([owner.company, owner.register, user]),
+      "disputed",
+    ]);
+    await DBCursor.mutateDatabase(
+      "INSERT INTO mobile_conflict VALUES(?,?,?,?)",
+      stream,
+      "movement",
+      "stock",
+      user,
+    );
+  }
+  await assert.rejects(prepareReplica(), /Conflicting legacy/);
+  const rows = await DBCursor.getAllAsync<{ stream: string }>(
+    "SELECT stream FROM mobile_conflict WHERE id='movement'",
+  );
+  assert.equal(rows.length, 2);
+  for (const row of rows) assert.equal(JSON.parse(row.stream).length, 2);
 });

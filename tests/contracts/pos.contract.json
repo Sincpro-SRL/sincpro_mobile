@@ -1,0 +1,254 @@
+{
+  "$defs": {
+    "Payment": {
+      "enum": ["cash", "qr", "card"],
+      "title": "Payment",
+      "type": "string"
+    }
+  },
+  "alias": "pos",
+  "bindings": {
+    "rpc": {
+      "pos.CommandClose": {
+        "method": "pos.close"
+      },
+      "pos.CommandSell": {
+        "method": "pos.sell"
+      },
+      "pos.CommandSetPrice": {
+        "method": "pos.set_price"
+      },
+      "pos.QueryPrice": {
+        "method": "pos.price"
+      },
+      "pos.QuerySale": {
+        "method": "pos.sale"
+      }
+    }
+  },
+  "bounded_context": "pos",
+  "format": "sincpro.client-contract/1",
+  "models": {},
+  "operations": {
+    "pos.CommandClose": {
+      "deprecated": false,
+      "description": "CommandClose",
+      "dry_run": false,
+      "entities": [],
+      "input": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": ["id"],
+        "title": "CommandClose",
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "string"
+          },
+          "cash": {
+            "title": "Cash",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          }
+        },
+        "required": ["id", "total", "cash", "count"],
+        "title": "Closing",
+        "type": "object"
+      },
+      "query": false,
+      "reaches": [],
+      "replacement": null,
+      "role": "command",
+      "sunset": null,
+      "targets": {}
+    },
+    "pos.CommandSell": {
+      "deprecated": false,
+      "description": "CommandSell",
+      "dry_run": false,
+      "entities": [],
+      "input": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "sku": {
+            "title": "Sku",
+            "type": "string"
+          },
+          "payment": {
+            "$ref": "#/$defs/Payment"
+          }
+        },
+        "required": ["id", "sku", "payment"],
+        "title": "CommandSell",
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "sku": {
+            "title": "Sku",
+            "type": "string"
+          },
+          "units": {
+            "title": "Units",
+            "type": "string"
+          },
+          "payment": {
+            "$ref": "#/$defs/Payment"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          }
+        },
+        "required": ["id", "sku", "units", "payment", "number"],
+        "title": "Sale",
+        "type": "object"
+      },
+      "query": false,
+      "reaches": [],
+      "replacement": null,
+      "role": "command",
+      "sunset": null,
+      "targets": {}
+    },
+    "pos.CommandSetPrice": {
+      "deprecated": false,
+      "description": "CommandSetPrice",
+      "dry_run": false,
+      "entities": [],
+      "input": {
+        "properties": {
+          "sku": {
+            "title": "Sku",
+            "type": "string"
+          },
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          }
+        },
+        "required": ["sku", "amount"],
+        "title": "CommandSetPrice",
+        "type": "object"
+      },
+      "output": {
+        "type": "null"
+      },
+      "query": false,
+      "reaches": [],
+      "replacement": null,
+      "role": "command",
+      "sunset": null,
+      "targets": {}
+    },
+    "pos.QueryPrice": {
+      "deprecated": false,
+      "description": "QueryPrice",
+      "dry_run": false,
+      "entities": [],
+      "input": {
+        "properties": {
+          "sku": {
+            "title": "Sku",
+            "type": "string"
+          }
+        },
+        "required": ["sku"],
+        "title": "QueryPrice",
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "sku": {
+            "title": "Sku",
+            "type": "string"
+          },
+          "units": {
+            "title": "Units",
+            "type": "string"
+          }
+        },
+        "required": ["sku", "units"],
+        "title": "Price",
+        "type": "object"
+      },
+      "query": false,
+      "reaches": [],
+      "replacement": null,
+      "role": "command",
+      "sunset": null,
+      "targets": {}
+    },
+    "pos.QuerySale": {
+      "deprecated": false,
+      "description": "QuerySale",
+      "dry_run": false,
+      "entities": [],
+      "input": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": ["id"],
+        "title": "QuerySale",
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "sku": {
+            "title": "Sku",
+            "type": "string"
+          },
+          "units": {
+            "title": "Units",
+            "type": "string"
+          },
+          "payment": {
+            "$ref": "#/$defs/Payment"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          }
+        },
+        "required": ["id", "sku", "units", "payment", "number"],
+        "title": "Sale",
+        "type": "object"
+      },
+      "query": false,
+      "reaches": [],
+      "replacement": null,
+      "role": "command",
+      "sunset": null,
+      "targets": {}
+    }
+  },
+  "version": "38a54f5a1fc3f06e7f0b22d86f7ac341bb4b3e20e9d530452402903b8fccb89a"
+}

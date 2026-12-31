@@ -662,3 +662,56 @@ test("a queued write with an unreadable answer waits for reconciliation instead 
   await eventDelivery.drain();
   assert.deepEqual(committed, ["order-7"]);
 });
+
+test("an unknown outcome without a provider-specific reason is held through reconnect and manual retry", async () => {
+  class LostAnswer extends Error {
+    static readonly failureKind = "unknown_outcome";
+  }
+  failures.push(new LostAnswer("reply lost"));
+  await publish(newEvent(NetworkEvent, { value: "charge" }));
+  const [held] = await inState("set_aside");
+  assert.equal(held.failures[0].kind, "unknown_outcome");
+  assert.equal(await eventStore.retry([held.id]), 0);
+  eventDelivery.setOnline(false);
+  eventDelivery.setOnline(true);
+  await eventDelivery.drain();
+  assert.deepEqual(heard, []);
+});
+
+test("operator-bound events wait for their original company, register and user", async () => {
+  const { OfflineSession } = await import("@sincpro/mobile/offline");
+  const owner = { company: "shop", register: "front", user: "ana" };
+  const session = new OfflineSession(async (identity) => ({
+    ...identity,
+    permissions: ["sell"],
+  }));
+  class PendingSale extends DomainEvent {
+    static readonly eventName = "checkout.sale.v1.pending";
+    static readonly requiresOperator = true;
+    static readonly requiresSession = false;
+    owner = owner;
+    value = "sale";
+  }
+  const salesBoundedContext = new BoundedContext("sales");
+  salesBoundedContext.feature(PendingSale)(
+    class Submit extends Feature<PendingSale, void> {
+      execute(event: PendingSale) {
+        session.require("sell", event.owner);
+        hear(event);
+      }
+    },
+  );
+  eventDelivery.configure({ operatorSession: session });
+  eventDelivery.listen(new Subscriber(salesBoundedContext));
+  await publish(new PendingSale());
+  for (const different of [{ company: "other" }, { user: "bob" }, { register: "back" }]) {
+    await session.unlock({ ...owner, ...different });
+    await eventDelivery.drain();
+    assert.equal(await stateOf("sale"), "pending");
+  }
+  await session.unlock(owner);
+  await eventDelivery.drain();
+  assert.equal(await stateOf("sale"), "delivered");
+  assert.deepEqual(heard, ["checkout.sale.v1.pending:sale"]);
+  eventDelivery.configure();
+});

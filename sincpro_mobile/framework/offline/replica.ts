@@ -6,9 +6,9 @@ import {
 import { sql } from "@sincpro/mobile/domain/database";
 import type { RemoteEntity } from "@sincpro/mobile/domain/entity/entity";
 import { DomainValidationError, StaleAggregate } from "@sincpro/mobile/exceptions";
-import { DBCursor } from "@sincpro/mobile/infrastructure/database";
+import { replicaKey } from "@sincpro/mobile/infrastructure/database/replica";
 
-import { type OfflineAccess, ownerKey } from "./session";
+import { type OfflineAccess } from "./session";
 
 export interface ReplicaPage<T> {
   readonly after: string | null;
@@ -26,16 +26,7 @@ export enum PageResult {
   REPLAY = "replay",
 }
 
-export async function prepareReplica() {
-  await DBCursor.execAsync(`
-    CREATE TABLE IF NOT EXISTS mobile_replica (
-      stream TEXT PRIMARY KEY, cursor TEXT NOT NULL, confirmed INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS mobile_receipt (
-      stream TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(stream,id));
-    CREATE TABLE IF NOT EXISTS mobile_conflict (
-      stream TEXT NOT NULL, id TEXT NOT NULL, record TEXT NOT NULL, reason TEXT NOT NULL,
-      PRIMARY KEY(stream,id));`);
-}
+export { prepareReplica } from "@sincpro/mobile/infrastructure/database/replica";
 
 /** Reuse as an ApplicationService dependency. A session change aborts the whole unit. */
 export function authorizedUnit<T>(
@@ -58,8 +49,22 @@ export class Replica {
     private readonly access: OfflineAccess,
     name: string,
   ) {
-    if (!name.trim()) throw new DomainValidationError("Missing stream");
-    this.stream = JSON.stringify([ownerKey(access.owner), name]);
+    this.stream = replicaKey(access.owner.company, access.owner.register, name);
+  }
+
+  /** Rebuild the projection and its checkpoint together, without a gap for incoming pages. */
+  rebuild(reset: (unit: DocumentUnit) => Promise<void>) {
+    return authorizedUnit(this.access, async (unit) => {
+      if (
+        unit.sql.first(
+          sql`SELECT id FROM mobile_conflict WHERE stream=${this.stream} LIMIT 1`,
+        )
+      )
+        throw new DomainValidationError("Resolve conflicts before rebuilding this replica");
+      await reset(unit);
+      unit.sql.run(sql`DELETE FROM mobile_receipt WHERE stream=${this.stream}`);
+      unit.sql.run(sql`DELETE FROM mobile_replica WHERE stream=${this.stream}`);
+    });
   }
 
   status() {
