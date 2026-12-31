@@ -55,6 +55,7 @@ export async function sqliteUnitOfWork<T>(
     scope?.undo();
     throw error;
   }
+  scope?.changes.publish();
   delivery?.schedule();
   return result;
 }

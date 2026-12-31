@@ -13,6 +13,22 @@
   "models": {
     "Shipment": {
       "properties": {
+        "id": {
+          "title": "ID",
+          "type": "string",
+          "x-sincpro": {
+            "aggregates": ["min", "max", "count", "count_distinct"],
+            "label": {
+              "default": "ID",
+              "es": "ID"
+            },
+            "ops": ["=", "!=", "like", "starts with", "in", "not in"],
+            "readonly": true,
+            "sortable": true,
+            "type": "text",
+            "widget": "text"
+          }
+        },
         "created_at": {
           "format": "date-time",
           "title": "Created at",
@@ -29,22 +45,6 @@
             "sortable": true,
             "type": "datetime",
             "widget": "datetime"
-          }
-        },
-        "id": {
-          "title": "ID",
-          "type": "string",
-          "x-sincpro": {
-            "aggregates": ["min", "max", "count", "count_distinct"],
-            "label": {
-              "default": "ID",
-              "es": "ID"
-            },
-            "ops": ["=", "!=", "like", "starts with", "in", "not in"],
-            "readonly": true,
-            "sortable": true,
-            "type": "text",
-            "widget": "text"
           }
         },
         "updated_at": {
@@ -151,5 +151,5 @@
       }
     }
   },
-  "version": "35ffeafbf1633e328ca3de02de43bba4978ab70e62294214d268e40b001d2222"
+  "version": "135e361d40dfec14fc7504e164c571248cbdfe6e544d42c971170e5bb3a23fc5"
 }
