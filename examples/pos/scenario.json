@@ -1,0 +1,13 @@
+{
+  "sku": "coffee",
+  "price": "15.00",
+  "laterPrice": "20.00",
+  "currency": "BOB",
+  "scale": 2,
+  "sales": [
+    { "id": "sale-1", "payment": "cash" },
+    { "id": "sale-2", "payment": "qr" },
+    { "id": "sale-3", "payment": "card" }
+  ],
+  "closing": { "id": "closing-1", "total": "4500", "cash": "1500", "count": 3 }
+}

@@ -28,6 +28,12 @@ test("a consumer receives the guides, runnable example and every local link from
   for (const path of [
     ...guides,
     "examples/composer/modules.ts",
+    "examples/pos/README.md",
+    "examples/pos/infrastructure/schema.sql",
+    "examples/pos/scenario.json",
+    "examples/python/pos.py",
+    "examples/python/native/runtime.c",
+    "examples/python/native/runtime.h",
     "examples/composer/routes.ts",
     "examples/composer/Screens.tsx",
     "examples/composer/composer.test.ts",

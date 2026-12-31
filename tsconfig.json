@@ -29,6 +29,7 @@
     "examples/composer/**/*.tsx",
     "examples/collections/**/*.ts",
     "examples/collections/**/*.tsx",
+    "examples/pos/**/*.ts",
     "nativewind-env.d.ts"
   ],
   "exclude": ["node_modules", "lib"],

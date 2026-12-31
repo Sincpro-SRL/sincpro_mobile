@@ -153,14 +153,18 @@ test("command gestures suppress double taps, expose failure and allow retry", as
   } as unknown as CommandBus;
   const view = mount(() => useServiceCommand(bus, Read));
   await view.render();
+  let request: Promise<string>;
   await act(async () => {
-    void view.current.execute(new Read("1"));
-    void view.current.execute(new Read("1"));
+    request = view.current.execute(new Read("1"));
+    await assert.rejects(view.current.execute(new Read("1")), /already running/);
   });
   assert.equal(view.current.busy, true);
   assert.equal(calls, 1);
   const failure = Error("failed");
-  await act(async () => pending.reject(failure));
+  await act(async () => {
+    pending.reject(failure);
+    await assert.rejects(request, failure);
+  });
   assert.equal(view.current.error, failure);
   await act(async () => view.current.reset());
   assert.equal(view.current.error, undefined);
@@ -168,5 +172,63 @@ test("command gestures suppress double taps, expose failure and allow retry", as
     await view.current.execute(new Read("1"));
   });
   assert.equal(view.current.response, "saved");
+  await view.close();
+});
+
+test("an unchanged command refreshes on operator switch and clears on lock", async () => {
+  const { OfflineSession } = await import("@sincpro/mobile/offline");
+  let user = "ana";
+  const session = new OfflineSession(async (owner) => ({ ...owner, permissions: ["read"] }));
+  const owner = () => ({ user, company: "shop", register: "1" });
+  await session.unlock(owner());
+  let reads = 0;
+  const bus = {
+    execute: async () => {
+      reads++;
+      return user;
+    },
+  } as unknown as CommandBus;
+  const view = mount(() => useServiceQuery(bus, new Read("same"), { session }));
+  await view.render();
+  assert.equal(view.current.response, "ana");
+  await act(async () => session.lock());
+  assert.equal(view.current.status, ServiceQueryStatus.DISABLED);
+  assert.equal(view.current.response, undefined);
+  user = "bob";
+  await act(async () => session.unlock(owner()));
+  assert.equal(view.current.response, "bob");
+  assert.equal(reads, 2);
+  await view.close();
+});
+
+test("a late write cannot signal success in another session or reuse its old callback", async () => {
+  const { OfflineSession } = await import("@sincpro/mobile/offline");
+  const session = new OfflineSession(async (owner) => ({ ...owner, permissions: ["write"] }));
+  const owner = { user: "ana", company: "shop", register: "1" };
+  await session.unlock(owner);
+  const pending = Promise.withResolvers<string>();
+  let calls = 0;
+  const bus = {
+    execute: () => {
+      calls++;
+      return pending.promise;
+    },
+  } as unknown as CommandBus;
+  const view = mount(() => useServiceCommand(bus, Read, { session }));
+  await view.render();
+  const previous = view.current.execute;
+  let request: Promise<string>;
+  await act(async () => {
+    request = previous(new Read("1"));
+  });
+  await act(async () => session.unlock({ ...owner, user: "bob" }));
+  await act(async () => {
+    pending.resolve("completed");
+    await assert.rejects(request, /Session changed/);
+    await assert.rejects(previous(new Read("1")), /unavailable/);
+  });
+  assert.equal(view.current.response, undefined);
+  assert.equal(view.current.busy, false);
+  assert.equal(calls, 1);
   await view.close();
 });

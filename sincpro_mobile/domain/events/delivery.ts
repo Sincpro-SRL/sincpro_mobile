@@ -5,7 +5,6 @@ import type {
   MessageKind,
   StoredState,
 } from "@sincpro/client-framework";
-import { InvalidOperationResponse } from "@sincpro/mobile/exceptions";
 
 import { type LabelText, textOf } from "./label";
 
@@ -27,6 +26,7 @@ import { type LabelText, textOf } from "./label";
  * name (`AppConfig.events.byName`) — never the queue's:
  * - `requiresNetwork`: it waits for a connection, and a server that is not there makes it wait,
  *   not fail (client-framework's `WAITING_KINDS`). False when unsaid.
+ * - `requiresOperator`: match the persisted owner against the current offline operator.
  * - `requiresSession`: it waits for a signed-in session. True when unsaid.
  * - `retries`: sent again after a failure; the app's `events.retries` (0) when unsaid.
  * - `maxAttempts`: every send, waits included; the app's `events.maxAttempts` (no limit) when
@@ -37,6 +37,7 @@ export type DeliveryDeclaration = {
   readonly label?: LabelText;
   readonly requiresNetwork?: boolean;
   readonly requiresSession?: boolean;
+  readonly requiresOperator?: boolean;
   readonly retries?: number;
   readonly maxAttempts?: number;
   readonly ui?: boolean;
@@ -45,7 +46,7 @@ export type DeliveryDeclaration = {
 /** What an application changes of one message's delivery, by its name. */
 export type DeliveryOverride = Pick<
   DeliveryDeclaration,
-  "requiresNetwork" | "requiresSession" | "retries" | "maxAttempts"
+  "requiresNetwork" | "requiresSession" | "requiresOperator" | "retries" | "maxAttempts"
 >;
 
 /** Days a stored message is kept, or `"forever"`. */
@@ -63,6 +64,10 @@ export type Retention = number | "forever";
  *     }
  */
 export type EventsConfig = {
+  readonly operatorSession?: {
+    owns(owner: unknown): boolean;
+    subscribe(listener: () => void): () => void;
+  };
   readonly retries?: number;
   readonly maxAttempts?: number;
   readonly backoff?: { readonly first?: number; readonly longest?: number };
@@ -142,9 +147,5 @@ export type EventRecord = {
 export function requiresReconciliation(
   failures: readonly Pick<DeliveryFailure, "kind" | "reason">[],
 ): boolean {
-  return failures.some(
-    (failure) =>
-      failure.kind === "unknown_outcome" &&
-      failure.reason === InvalidOperationResponse.reason,
-  );
+  return failures.some((failure) => failure.kind === "unknown_outcome");
 }

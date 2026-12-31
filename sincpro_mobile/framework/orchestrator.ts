@@ -5,6 +5,7 @@ import { eventDelivery } from "@sincpro/mobile/infrastructure/events/delivery";
 import { AppState, AppStateStatus } from "react-native";
 
 import type { Kernel } from "./kernel";
+import { applicationSession } from "./service_session";
 
 type AppStateCallback = (state: AppStateStatus) => void;
 
@@ -95,6 +96,7 @@ class Orchestrator {
 
   async authenticateSession(): Promise<void> {
     this.authenticated = true;
+    applicationSession.change(true);
     await this.orchestrateQueue();
     await this.orchestrateCron();
     await this.requireKernel().runHook("onLogin");
@@ -102,14 +104,17 @@ class Orchestrator {
 
   async restoreSession(): Promise<void> {
     this.authenticated = true;
+    applicationSession.change(true);
     await this.orchestrateQueue();
     await this.orchestrateCron();
     await this.requireKernel().runHook("onLogin");
   }
 
-  async unauthenticateSession(cleanData: boolean = true): Promise<void> {
-    await this.requireKernel().runHook("onLogout");
+  async unauthenticateSession(cleanData: boolean = false): Promise<void> {
     this.authenticated = false;
+    eventDelivery.setSession(false);
+    applicationSession.change(false);
+    await this.requireKernel().runHook("onLogout");
     await this.orchestrateQueue();
     await this.orchestrateCron();
     if (cleanData) {

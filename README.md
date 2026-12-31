@@ -507,8 +507,8 @@ import { orchestrator } from "@sincpro/mobile";
 await orchestrator.authenticateSession();
 // → Events that need a session go; cron workers re-sync for active domains
 
-// User signs out — clears queue + resets DB (except persisted tables)
-await orchestrator.unauthenticateSession(true);
+// Sign out and preserve pending work. Reserve true for an explicit installation reset.
+await orchestrator.unauthenticateSession();
 
 // Resume after app goes to background and returns
 await orchestrator.restoreSession();

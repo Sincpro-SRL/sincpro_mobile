@@ -20,7 +20,10 @@
     "docs/sqlite-amounts.md",
     "docs/composer.md",
     "examples/composer",
+    "examples/pos",
     "examples/python/sincpro_mobile_runtime.py",
+    "examples/python/pos.py",
+    "examples/python/native",
     "examples/collections",
     "examples/customers"
   ],

@@ -8,6 +8,7 @@
     "../../examples/composer/**/*.ts",
     "../../examples/composer/**/*.tsx",
     "../types/composer.tsx",
+    "../../examples/pos/**/*.ts",
     "../types/services.tsx",
     "../types/record-fields.tsx"
   ]

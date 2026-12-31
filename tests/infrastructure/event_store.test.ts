@@ -280,3 +280,42 @@ test("only a delivered message can be copied as a fresh delivery", async () => {
   assert.equal(rows[0].causationId, delivered.id);
   assert.deepEqual(rows[0].payload, delivered.payload);
 });
+
+test("upgrading quarantines older pending requests with an unknown outcome", async () => {
+  const held = message("lost", {
+    failures: [
+      {
+        boundedContext: "billing",
+        kind: "unknown_outcome",
+        reason: "UNKNOWN_OUTCOME",
+        message: "timeout",
+      },
+    ],
+  });
+  await eventStore.add(held);
+  await eventStore.add(message("next"));
+  await MIGRATIONS.find(
+    (step) => step.name === "stored_events_reconcile_unknown",
+  )!.migrationFn();
+  assert.equal((await eventStore.byIds(["lost"]))[0].state, "set_aside");
+  assert.equal(await eventStore.retry(["lost"]), 0);
+  assert.equal((await eventStore.next(new Set()))?.envelope.id, "next");
+});
+
+test("unreadable failure histories cannot block startup or allow a second charge", async () => {
+  for (const history of ["{", "null", '["bad"]', "[null]", "[{}]"]) {
+    await eventStore.add(message(history));
+    await DBCursor.mutateDatabase(
+      "UPDATE stored_events SET failures=? WHERE id=?",
+      history,
+      history,
+    );
+    await MIGRATIONS.find(
+      (step) => step.name === "stored_events_reconcile_unknown",
+    )!.migrationFn();
+    const [record] = await eventStore.byIds([history]);
+    assert.equal(record.state, "set_aside");
+    assert.equal(record.failures[0].kind, "unknown_outcome");
+    assert.equal(await eventStore.retry([history]), 0);
+  }
+});
