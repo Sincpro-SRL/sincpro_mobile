@@ -58,10 +58,13 @@ import {
   storedMessageOf,
 } from "@sincpro/mobile/infrastructure/events/stored";
 
+import { type DocumentChanges, PendingChanges } from "./document_changes";
+
 type EntityType<T extends Entity> = AnyClass<T>;
 
 export interface RepositoryOptions<T extends Entity> {
   scope?: RepositoryScope;
+  changes?: DocumentChanges;
   mode?: StoreMode;
   hooks?: Hooks;
   outbox?: Outbox;
@@ -79,6 +82,7 @@ interface Remembered {
 }
 
 interface Session {
+  changes: PendingChanges;
   deliver: boolean;
   outboxes: Set<Outbox>;
   saving: Set<string>;
@@ -92,6 +96,7 @@ const IN_BATCH = 500;
 
 /** Related repositories and hook guards belong to the same unit of work. */
 export class RepositoryScope {
+  readonly changes = new PendingChanges();
   readonly rollback: (() => void)[] = [];
   constructor(
     readonly parent?: RepositoryScope,
@@ -405,6 +410,9 @@ export class DocumentRepository<T extends Entity> {
       restore();
       throw error;
     }
+    const changes = this.scope.parent ? this.scope.changes : new PendingChanges();
+    changes.add(this.options.changes, entity.uuid);
+    if (!this.scope.parent) changes.publish();
   }
 
   async pull(local: T | null, incoming: T): Promise<T> {
@@ -467,6 +475,7 @@ export class DocumentRepository<T extends Entity> {
       await this.cascade(entity, kind, session);
     }
     await this.writeRow(entity, kind === "upsert");
+    session.changes.add(this.options.changes, entity.uuid);
     await this.flush(entity, session);
     entity.noteHeld();
     if (isChangeTracked(entity)) entity.takeSnapshot();
@@ -512,6 +521,7 @@ export class DocumentRepository<T extends Entity> {
       }
     }
     await this.store.remove(entity.uuid);
+    session.changes.add(this.options.changes, entity.uuid);
     await this.runHooks(hooks, "after_remove", entity);
   }
 
@@ -860,6 +870,7 @@ export class DocumentRepository<T extends Entity> {
   private openSession(options?: { deliver?: boolean }): Session {
     const mode = this.options.mode ?? StoreMode.LOCAL;
     return {
+      changes: this.scope.parent ? this.scope.changes : new PendingChanges(),
       deliver: options?.deliver ?? mode === StoreMode.RELAY,
       outboxes: new Set(),
       saving: new Set(),
@@ -868,6 +879,7 @@ export class DocumentRepository<T extends Entity> {
   }
 
   private schedule(session: Session | null): void {
+    if (!this.scope.parent) session?.changes.publish();
     if (!session?.deliver) return;
     for (const outbox of session.outboxes) outbox.schedule();
   }
@@ -954,6 +966,7 @@ export type RepositoryClass<T extends Entity, R extends DocumentRepository<T>> =
 ) => R;
 
 export interface DocumentSpec<T extends Entity, R extends DocumentRepository<T>> {
+  changes?: DocumentChanges;
   mode?: StoreMode;
   hooks?: Hooks;
   outbox?: Outbox;
@@ -987,6 +1000,7 @@ export function documents<T extends Entity, R extends DocumentRepository<T>>(
   return new Repository(type, store(names, integers), {
     scope,
     mode,
+    changes: spec.changes,
     hooks: spec.hooks,
     outbox: spec.outbox,
     columns: names.length > 0 ? readColumns : undefined,

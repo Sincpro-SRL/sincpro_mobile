@@ -76,7 +76,7 @@ test("two closings allocate distinct numbers and a leaked handle cannot write ag
 });
 
 test("a failed closing restores aggregate versions and records and retries as one unit", async () => {
-  const { DomainEvent } = await import("@sincpro/client-framework");
+  const { DomainEvent, changeFeed } = await import("@sincpro/client-framework");
   const { Entity } = await import("@sincpro/mobile/domain/entity/entity");
   const { StoreMode } = await import("@sincpro/mobile/domain/repositories");
   const { sqliteDocuments, sqliteUnitOfWork } = await import("@sincpro/mobile/documents");
@@ -96,11 +96,20 @@ test("a failed closing restores aggregate versions and records and retries as on
       return Closing.obj<Closing>({});
     }
   }
-  const sales = sqliteDocuments(Sale, "cash_sales", { mode: StoreMode.RELAY });
-  const closings = sqliteDocuments(Closing, "closings");
+  const feed = changeFeed();
+  const sales = sqliteDocuments(Sale, "cash_sales", {
+    mode: StoreMode.RELAY,
+    changes: { model: Sale.name, feed },
+  });
+  const closings = sqliteDocuments(Closing, "closings", {
+    changes: { model: Closing.name, feed },
+  });
+
   const sale = Sale.make(),
     closing = Closing.make();
   await sales.save(sale);
+  const published: unknown[] = [];
+  feed.follow((change) => published.push(change.keys));
   sale.closing = closing.uuid;
   const id = sale.record(Paid);
   const close = (fail: boolean) =>
@@ -114,6 +123,7 @@ test("a failed closing restores aggregate versions and records and retries as on
         )?.n,
         1,
       );
+      assert.deepEqual(published, []);
       if (fail) throw Error("rollback closing");
     });
   await assert.rejects(close(true), /rollback closing/);
@@ -124,6 +134,7 @@ test("a failed closing restores aggregate versions and records and retries as on
   assert.equal((await sales.get(sale.uuid))?.closing, "");
   assert.equal((await DBCursor.getAllAsync("SELECT * FROM stored_events")).length, 0);
   await close(false);
+  assert.deepEqual(published, [{ Sale: [sale.uuid], Closing: [closing.uuid] }]);
   assert.equal(sale.version, 2);
   assert.equal(closing.version, 1);
   assert.equal(sale.recordedEvents().length, 0);

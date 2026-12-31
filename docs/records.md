@@ -83,3 +83,35 @@ Conserva `const details = customerDetails(module)` entre renders, llama a `detai
 Capturas de la historia Edición con datos de ejemplo en Expo Go 58, emulador Android API 36. La selección se comprobó dentro de Storybook. Para probar la edición se montó la misma historia directamente con el tema de Storybook. El equipo 2 pasó de activo a inactivo tras escribir el motivo y elegir Guardar y continuar.
 
 [1. Selección](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/docs/images/records/mobile-selection.png) · [2. Validación entre secciones](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/docs/images/records/mobile-validation.png) · [3. Teclado y guardado](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/docs/images/records/mobile-pending.png) · [4. Confirmación](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/docs/images/records/mobile-confirm.png) · [5. Ficha siguiente](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/docs/images/records/mobile-next.png) · [6. Lista actualizada](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/docs/images/records/mobile-result.png)
+
+## Ejecutar la capa de aplicación desde una pantalla
+
+Importá `useServiceQuery`, `useServiceCommand`, `ServiceQueryStatus`, `useRunning` y `ServiceButton` desde `@sincpro/mobile/ui/services`. La pantalla usa el mismo bounded context que un cron. El Feature o ApplicationService recibe el repositorio local o el cliente generado mediante sus dependencias.
+
+```tsx
+// Infraestructura del módulo
+const model = Ticket.name;
+const tickets = sqliteDocuments(Ticket, "tickets", { changes: { model } });
+
+// Pantalla del host
+function TicketScreen({ id, onDone, onError }: Props) {
+  const ticket = useServiceQuery(ticketBoundedContext, new ReadTicket(id), {
+    follows: [{ model, key: id }],
+  });
+  return (
+    <ServiceButton
+      title="Cobrar"
+      disabled={ticket.status !== ServiceQueryStatus.READY}
+      run={() => ticketBoundedContext.execute(new PayTicket(id))}
+      onDone={onDone}
+      onError={onError}
+    />
+  );
+}
+```
+
+Usá Commands de lectura con campos serializables. La consulta identifica la lectura por el bus, la clase y los valores del DTO. Al cambiar de lectura o desmontar la pantalla cancela la anterior. Con `enabled: false` espera al bootstrap. Para una lista omití `key`. Para reintentar llamá a `ticket.refetch()` y para mostrar una falla consultá `ticket.error`.
+
+Los repositorios con `changes` anuncian los UUID confirmados en `processChanges`. Para aislar una sesión pasá el mismo `changeFeed()` en `changes: { model, feed }` del repositorio y en `changes: feed` de la consulta. Dentro de `sqliteUnitOfWork` usá `unit.repository(Ticket)`. La unidad agrupa los cambios al confirmar y los descarta al revertir. El SQL manual queda fuera de estos avisos. Si la vista de registros ya recibe estos avisos configurá `announcesWrites: true`.
+
+Para controles propios usá `const pay = useServiceCommand(ticketBoundedContext, PayTicket)` y `await pay.execute(new PayTicket(id))`. El hook expone `busy`, `response`, `error` y `reset()`. Para una función asíncrona existente, `useRunning(fn)` ofrece el mismo estado con `run`. Ambos guardan la falla en `error`. En `ServiceButton` pasá directamente la promesa del bus que rechaza ante una falla, así solo llama a `onDone` si tuvo éxito. El bloqueo de doble toque es por control y el caso de uso sigue siendo responsable de la idempotencia.
