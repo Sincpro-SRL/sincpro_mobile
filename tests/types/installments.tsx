@@ -16,9 +16,12 @@ const localEditor = new RecordSession(local.records, [0]);
 const serviceEditor = new RecordSession(service.records, ["D-0001"]);
 void (<InstallmentList onBack={onBack} onOpen={openNumber} view={local} />);
 void (<InstallmentList onBack={onBack} onOpen={openString} view={service} />);
-void (<InstallmentForm amount={local.amount} session={localEditor} />);
-void (<InstallmentForm amount={service.amount} session={serviceEditor} />);
+void (<InstallmentForm model={local.model} session={localEditor} />);
+void (<InstallmentForm model={service.model} session={serviceEditor} />);
 // @ts-expect-error A service identifier is a string, not a local number.
 void (<InstallmentList onBack={onBack} onOpen={openNumber} view={service} />);
 // @ts-expect-error A balance is not part of the editable draft.
 localEditor.change({ cents: 0 });
+
+// @ts-expect-error A service DTO cannot be projected by the local aggregate mapper.
+void (<InstallmentForm model={local.model} session={serviceEditor} />);

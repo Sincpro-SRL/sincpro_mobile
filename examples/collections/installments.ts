@@ -1,4 +1,5 @@
 import { BoundedContext, Command, Feature } from "@sincpro/client-framework";
+import { criteria } from "@sincpro/criteria";
 import { sqliteDocuments } from "@sincpro/mobile/documents";
 import { Entity } from "@sincpro/mobile/domain/entity";
 import { localRecords } from "@sincpro/mobile/entrypoints/ui/local_records";
@@ -54,7 +55,10 @@ export function createInstallments() {
     records,
     source: records.list(),
     repository,
-    concept: (row) => row.name ?? "",
-    amount: (row) => row.amount(),
+    model: (row) => ({ id: records.key(row), concept: row.name ?? "", amount: row.amount() }),
+    byConcept(concept?: string) {
+      const query = criteria<Installment>().order("name", "number");
+      return concept === undefined ? query : query.selection(["name", "=", concept]);
+    },
   } satisfies InstallmentView<Installment, number> & { repository: typeof repository };
 }

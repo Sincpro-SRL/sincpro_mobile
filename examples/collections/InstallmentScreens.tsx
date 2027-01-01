@@ -10,7 +10,7 @@ import { Form } from "@sincpro/mobile-ui/Form";
 import { Pressable } from "@sincpro/mobile-ui/primitives/Pressable";
 import { Typography } from "@sincpro/mobile-ui/Typography";
 
-import type { InstallmentDraft, InstallmentRows } from "./installment-view";
+import type { InstallmentDraft, InstallmentModel, InstallmentRows } from "./installment-view";
 
 export function InstallmentList<Row extends object, Key extends RecordKey>({
   view,
@@ -30,23 +30,26 @@ export function InstallmentList<Row extends object, Key extends RecordKey>({
   );
   return (
     <RecordList listing={listing} name="Cuotas" onBack={onBack} onOpen={onOpen}>
-      {(row, { open }) => (
-        <Pressable accessibilityRole="button" className="px-4 py-3" onPress={open}>
-          <Typography.Text>
-            {view.concept(row)} · {view.amount(row)}
-          </Typography.Text>
-        </Pressable>
-      )}
+      {(row, { open }) => {
+        const { concept, amount } = view.model(row);
+        return (
+          <Pressable accessibilityRole="button" className="px-4 py-3" onPress={open}>
+            <Typography.Text>
+              {concept} · {amount}
+            </Typography.Text>
+          </Pressable>
+        );
+      }}
     </RecordList>
   );
 }
 
 export function InstallmentForm<Row extends object, Key extends RecordKey>({
   session,
-  amount,
+  model,
 }: {
   session: RecordSession<Row, Key, InstallmentDraft>;
-  amount: (row: Row) => string;
+  model: (row: Row) => InstallmentModel<Key>;
 }) {
   const sections = [
     {
@@ -55,7 +58,7 @@ export function InstallmentForm<Row extends object, Key extends RecordKey>({
       fields: ["concept"],
       render: ({ record, draft, change, disabled, error }) => (
         <>
-          <Typography.Text>{amount(record)}</Typography.Text>
+          <Typography.Text>{model(record).amount}</Typography.Text>
           <Form.Input
             editable={!disabled}
             error={error("concept")}

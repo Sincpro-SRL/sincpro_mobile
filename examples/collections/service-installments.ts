@@ -1,4 +1,4 @@
-import type { Criteria, Page } from "@sincpro/criteria";
+import { type Criteria, criteria, type Page } from "@sincpro/criteria";
 import { recordsFromService } from "@sincpro/mobile/records";
 
 import type { InstallmentDraft, InstallmentView } from "./installment-view";
@@ -34,7 +34,14 @@ export function serviceInstallments(service: InstallmentService) {
   return {
     records,
     source: records.list(),
-    concept: (row) => row.description,
-    amount: (row) => row.formattedBalance,
+    model: (row) => ({
+      id: records.key(row),
+      concept: row.description,
+      amount: row.formattedBalance,
+    }),
+    byConcept(concept?: string) {
+      const query = criteria<InstallmentDTO>().order("description", "id");
+      return concept === undefined ? query : query.selection(["description", "=", concept]);
+    },
   } satisfies InstallmentView<InstallmentDTO, string>;
 }
