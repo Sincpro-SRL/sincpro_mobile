@@ -7,7 +7,7 @@ from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from pathlib import Path
 
-from sincpro_framework import ApplicationService, DataTransferObject, Feature, UseFramework
+from sincpro_framework import ApplicationService, BoundedContext, DataTransferObject, Feature
 from sincpro_framework.ddd.exceptions import AggregateNotFound
 from sincpro_framework.entrypoints import RpcGateway
 from sincpro_framework.entrypoints.entrypoint.decorators import rpc
@@ -111,7 +111,7 @@ def register(path: Path, company: str, register_id: str, user: str) -> RpcGatewa
     finally:
         db.close()
 
-    pos = UseFramework("pos", log_after_execution=False)
+    pos = BoundedContext("pos", log_after_execution=False)
 
     def product(db: sqlite3.Connection, sku: str) -> int:
         found = db.execute(
