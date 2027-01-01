@@ -6,6 +6,7 @@ import {
   changeFeed,
   Command,
   type CommandBus,
+  Query,
   servicesWith,
 } from "@sincpro/client-framework";
 import {
@@ -46,7 +47,12 @@ function mount<T>(useValue: () => T) {
   };
 }
 
-class Read extends Command<string> {
+class Write extends Command<string> {
+  constructor(readonly id: string) {
+    super();
+  }
+}
+class Read extends Query<string> {
   constructor(readonly id: string) {
     super();
   }
@@ -151,12 +157,12 @@ test("command gestures suppress double taps, expose failure and allow retry", as
   const bus = {
     execute: () => (++calls === 1 ? pending.promise : Promise.resolve("saved")),
   } as unknown as CommandBus;
-  const view = mount(() => useServiceCommand(bus, Read));
+  const view = mount(() => useServiceCommand(bus, Write));
   await view.render();
   let request: Promise<string>;
   await act(async () => {
-    request = view.current.execute(new Read("1"));
-    await assert.rejects(view.current.execute(new Read("1")), /already running/);
+    request = view.current.execute(new Write("1"));
+    await assert.rejects(view.current.execute(new Write("1")), /already running/);
   });
   assert.equal(view.current.busy, true);
   assert.equal(calls, 1);
@@ -169,7 +175,7 @@ test("command gestures suppress double taps, expose failure and allow retry", as
   await act(async () => view.current.reset());
   assert.equal(view.current.error, undefined);
   await act(async () => {
-    await view.current.execute(new Read("1"));
+    await view.current.execute(new Write("1"));
   });
   assert.equal(view.current.response, "saved");
   await view.close();
@@ -214,21 +220,101 @@ test("a late write cannot signal success in another session or reuse its old cal
       return pending.promise;
     },
   } as unknown as CommandBus;
-  const view = mount(() => useServiceCommand(bus, Read, { session }));
+  const view = mount(() => useServiceCommand(bus, Write, { session }));
   await view.render();
   const previous = view.current.execute;
   let request: Promise<string>;
   await act(async () => {
-    request = previous(new Read("1"));
+    request = previous(new Write("1"));
   });
   await act(async () => session.unlock({ ...owner, user: "bob" }));
   await act(async () => {
     pending.resolve("completed");
     await assert.rejects(request, /Session changed/);
-    await assert.rejects(previous(new Read("1")), /unavailable/);
+    await assert.rejects(previous(new Write("1")), /unavailable/);
   });
   assert.equal(view.current.response, undefined);
   assert.equal(view.current.busy, false);
   assert.equal(calls, 1);
   await view.close();
+});
+
+test("mounting a write as a query refuses it before dispatch, even from JavaScript", async () => {
+  let calls = 0;
+  const bus = new BoundedContext("unsafe");
+  const { Feature } = servicesWith<Record<never, never>>();
+  bus.feature(Write)(
+    class Count extends Feature<Write, string> {
+      async execute() {
+        calls++;
+        return "unexpected";
+      }
+    },
+  );
+  // @ts-expect-error Simulate untyped JavaScript at the hook boundary.
+  const view = mount(() => useServiceQuery(bus, new Write("A")));
+  await assert.rejects(async () => {
+    await view.render();
+  }, /require a Query/);
+  assert.equal(calls, 0);
+  await view.close();
+});
+
+test("switching the entity of a generic query rereads even with identical keys", async () => {
+  const { CommandGetEntity } = await import("@sincpro/mobile/services");
+  const { Entity } = await import("@sincpro/mobile/domain/entity");
+  class Invoice extends Entity {}
+  class Receipt extends Entity {}
+  let model: typeof Invoice = Invoice;
+  const calls: string[] = [];
+  const bus = {
+    execute: async (query: InstanceType<typeof CommandGetEntity>) => {
+      calls.push(query.entity.name);
+      return null;
+    },
+  } as unknown as CommandBus;
+  const screen = mount(() => useServiceQuery(bus, new CommandGetEntity(model, "A")));
+  await screen.render();
+  model = Receipt;
+  await screen.render();
+  await screen.close();
+  assert.deepEqual(calls, ["Invoice", "Receipt"]);
+});
+
+test("a listing hook and a detail hook share a numeric ORM key and preserve the original class", async () => {
+  const { createInstallments, Installment } =
+    await import("../../examples/collections/installments");
+  const { useListing, useRecord } = await import("@sincpro/mobile/ui/records/hooks");
+  const { RecordSession } = await import("@sincpro/mobile/records");
+  const { records, source, repository } = createInstallments();
+  const first = Installment.obj<typeof Installment.prototype>({
+    number: 0,
+    name: "First",
+    cents: 1500,
+  });
+  await repository.save(first);
+  const list = mount(() => useListing(source, records.key));
+  await list.render();
+  assert.deepEqual(list.current.trail, [0]);
+  const original = list.current.rows[0];
+  assert.equal(original.amount(), "BOB 15.00");
+  const editor = new RecordSession(records, list.current.trail);
+  const form = mount(() => useRecord(editor));
+  await form.render();
+  await act(async () => {
+    await editor.open(0);
+  });
+  assert.equal(form.current.record?.uuid, original.uuid);
+  assert.equal(form.current.record?.amount(), original.amount());
+  await act(async () => {
+    editor.change({ concept: "Updated" });
+    await editor.save();
+  });
+  await act(async () => {
+    await list.current.reload();
+  });
+  assert.equal(list.current.rows[0].name, "Updated");
+  assert.equal(original.name, "First");
+  await form.close();
+  await list.close();
 });

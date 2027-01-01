@@ -5,7 +5,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from sincpro_framework import DataTransferObject, Feature, UseFramework
+from sincpro_framework import BoundedContext, DataTransferObject, Feature
 from sincpro_framework.ddd import Entity, EntityID
 from sincpro_framework.entrypoints import RpcGateway, export_client_contract
 from sincpro_framework.entrypoints.entrypoint.decorators import rpc
@@ -21,7 +21,7 @@ class CommandConfirmShipment(DataTransferObject):
     version: int
 
 
-shipping = UseFramework("shipping", log_after_execution=False)
+shipping = BoundedContext("shipping", log_after_execution=False)
 
 
 @shipping.feature(CommandConfirmShipment)

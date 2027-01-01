@@ -2186,20 +2186,20 @@
   resolved "https://registry.yarnpkg.com/@sinclair/typebox/-/typebox-0.27.10.tgz#beefe675f1853f73676aecc915b2bd2ac98c4fc6"
   integrity sha512-MTBk/3jGLNB2tVxv6uLlFh1iu64iYOQ2PbdOSK3NW8JZsmlaOh2q6sdtKowBhfw8QFLmYNzTW4/oK4uATIi6ZA==
 
-"@sincpro/client-framework@^3.12.1":
-  version "3.12.1"
-  resolved "https://registry.yarnpkg.com/@sincpro/client-framework/-/client-framework-3.12.1.tgz#241151a21418e431bfee82cb7737061592b546b5"
-  integrity sha512-ttaTyboVZcTRKJMZYnIcF0cSIVMWmhs8ta1mXsTrHMqzBFjvRyCIM1rZUCeM/efDsoze3pEy2WTwG1/cSWW/Fw==
+"@sincpro/client-framework@^4.0.0":
+  version "4.0.0"
+  resolved "https://registry.npmjs.org/@sincpro/client-framework/-/client-framework-4.0.0.tgz#ab51cd7557395f788e7213d6c89ee89bc1dde8fd"
+  integrity sha512-EK1myozzTiCNfX9JqMdUjLLQ+Qwdx77A3OH61HLkB5PXFuMmb86JAXmCQ/MYZ+2XlIdMvRp/E0LYPachbaxkog==
 
 "@sincpro/criteria-react@^2.8.1":
   version "2.8.1"
   resolved "https://registry.yarnpkg.com/@sincpro/criteria-react/-/criteria-react-2.8.1.tgz#4064ff2de6b8e86174e6e8044c863010900c664e"
   integrity sha512-WWahVRC3/5PH2DE7obS6NrekiWIGGsiAk+098ZzVIkxHQfXJEX94rnyzyAidTSo3QypWZxLZuZz2MeQSN2to5w==
 
-"@sincpro/criteria@^2.8.1":
-  version "2.8.1"
-  resolved "https://registry.yarnpkg.com/@sincpro/criteria/-/criteria-2.8.1.tgz#b8ba38a470a0038b9b737407d83d5a1c24eb105f"
-  integrity sha512-cqmwIKU1vooMsbgU8km7zGS+GaB9E5owar/fEGDC8I5zf4Z2L2JSAR1ELCI0CRwuxQX+VsAZrXhzfEj9+Ov9ug==
+"@sincpro/criteria@^2.8.3":
+  version "2.8.5"
+  resolved "https://registry.npmjs.org/@sincpro/criteria/-/criteria-2.8.5.tgz#69211b561d3d5a8a14f9ca7c07c81c9ef7cf4f1a"
+  integrity sha512-fVZ7+QaSA0U2MAKsThCWJnZL0Cy12VLc5CaEet3XaaaYeoKeJVWyOQ1Evz4tCwq9YwppGu6uLWmZKprXyGPYlQ==
 
 "@sincpro/mobile-ui@^3.6.0":
   version "3.6.0"

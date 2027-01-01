@@ -10,6 +10,7 @@
     "../types/composer.tsx",
     "../../examples/pos/**/*.ts",
     "../types/services.tsx",
+    "../types/installments.tsx",
     "../types/record-fields.tsx"
   ]
 }

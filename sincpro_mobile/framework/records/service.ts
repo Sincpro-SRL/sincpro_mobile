@@ -1,4 +1,4 @@
-import { BoundedContext, Command, Feature } from "@sincpro/client-framework";
+import { BoundedContext, Command, Feature, Query } from "@sincpro/client-framework";
 import type { Criteria, Page } from "@sincpro/criteria";
 
 import { defineRecords, type RecordDefinition, type RecordKey } from "./definition";
@@ -22,12 +22,12 @@ export function recordsFromService<T extends object, K extends RecordKey, D exte
   service: RecordService<T, K, D>,
 ) {
   const recordsBoundedContext = new BoundedContext(name);
-  class Get extends Command<T> {
+  class Get extends Query<T> {
     constructor(readonly key: K) {
       super();
     }
   }
-  class Search extends Command<Page<T>> {
+  class Search extends Query<Page<T>> {
     constructor(readonly query: Criteria<T>) {
       super();
     }

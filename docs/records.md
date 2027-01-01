@@ -15,6 +15,19 @@ Para empezar desde un módulo probado consulta [Clientes](../examples/customers/
 | Ejecución como en Client           | `CommandBus.execute`, `failureOf`, `RecordBatch` sobre `runBatch` | Casos de uso, autorización, idempotencia y versión esperada         |
 | Escenarios aislados como en Python | [Pruebas de módulos, cola y repositorios](testing.md)             | Reemplazar dependencias mutables por escenario                      |
 
+## Qué conoce cada vista
+
+La [misma lista y ficha de cuotas](../examples/collections/InstallmentScreens.tsx) se tipan con dos fuentes. El [ORM de Mobile](../examples/collections/installments.ts) devuelve una clase con métodos y una clave numérica. El [servicio de ejemplo](../examples/collections/service-installments.ts) devuelve un DTO plano identificado por texto. Cada fuente prepara sus filas y sus casos de uso. La pantalla recibe el contrato que consume.
+
+- **Lista.** `Resource<Row>`, una función para obtener la clave y funciones para mostrar los datos. El host recibe `onOpen(key, trail)`. Una lista de consulta puede omitir edición y transporte.
+- **Ficha.** `RecordSession` acepta `RecordEditor<Row, Key, Draft>`. Usa la lectura por clave, el borrador y la escritura del caso de uso, además de las reglas de validación opcionales. Una ficha abierta directamente puede prescindir de búsqueda y lista. Al guardar se conserva la versión original.
+- **Identidad.** En `localRecords`, `records.meta.identity` identifica la instancia persistida y `records.meta.get_id` define cómo abrirla. `key(row)` debe devolver el campo de apertura con su tipo original. La clave numérica cero es válida. La colección conserva la instancia original y sus campos privados.
+- **Filtros.** Criteria expresa el filtro, el orden y la página sobre los campos de cada fuente. Si una columna lógica se llama `name` en SQLite y `description` en el servicio, cada integración construye su consulta tipada. La vista no debe adivinar equivalencias de campos ni ocultar filtros descartados.
+
+## Migración a Client 4
+
+Las lecturas automáticas de `useServiceQuery` y los constructores `get` y `search` de `defineRecords` requieren `Query<R>` de `@sincpro/client-framework`. Es un subtipo de Command. Cambiar la base de los DTO de lectura propios y revisar que no provoquen escrituras. Las consultas genéricas del ORM ya cumplen el contrato. Mantener `Command` para guardar o cobrar por una acción explícita. En JavaScript, una escritura enviada como consulta se rechaza antes de llegar al bus.
+
 ## Lectura y escritura
 
 Este adaptador alternativo usa las lecturas genéricas de SQLite y el Command de escritura del [ejemplo de clientes](../examples/customers/README.md). Guarda los fragmentos de esta guía junto a `module.ts`. La variante con `localRecords` es para el dispositivo y requiere que `createCustomersModule()` ya haya registrado el repositorio. El ejemplo usa [Commands propios](../examples/customers/records.ts) para poder ejecutar también sus lecturas en Node.

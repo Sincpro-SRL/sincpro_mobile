@@ -34,7 +34,9 @@ Para una respuesta ilegible tras una escritura, el proveedor puede haber aplicad
 
 Storybook → Framework → Actividad → Verificar entrega en Android. [Resultado por verificar](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/docs/images/operations/verify.png) y [fallo con reintento](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/docs/images/operations/retry.png).
 
-La prueba de paquete regenera un cliente desde el contrato de envíos exportado por Python. Verifica tipos, inyección en un Feature, JSON-RPC en memoria y las claves de los cambios. Para regenerar también el contrato y ejecutar el gateway Python en proceso, usar `make test-python-contract PYTHON=/ruta/al/entorno/bin/python` desde el repositorio del framework móvil con `sincpro-framework` instalado en ese entorno. La suite normal usa el contrato guardado y funciona sin Python.
+La prueba de paquete regenera un cliente desde el contrato de envíos exportado por Python. Verifica tipos, inyección en un Feature, JSON-RPC en memoria y las claves de los cambios. Para regenerar también el contrato y ejecutar el gateway Python en proceso, usar `make test-python-contract PYTHON=/ruta/al/entorno/bin/python` desde el repositorio del framework móvil con `sincpro-framework==5.0.0` instalado en ese entorno. Los ejemplos de envíos y POS declaran un `BoundedContext`. La suite normal usa el contrato guardado y funciona sin Python.
+
+Para comprobar también el intérprete embebido en el equipo de desarrollo, ejecutar `make test-python-embedded PYTHON=/ruta/al/entorno/bin/python`. El ejemplo compila un complemento nativo de Node, abre CPython y ejecuta el escenario del POS con SQLite. El empaquetado y la ejecución en Android e iOS requieren pruebas independientes.
 
 ## Componer la pantalla
 

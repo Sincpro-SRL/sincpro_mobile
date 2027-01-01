@@ -3,8 +3,10 @@ import {
   type Command,
   type CommandBus,
   processChanges,
+  type Query,
   valuesOf,
 } from "@sincpro/client-framework";
+import { requireQuery } from "@sincpro/mobile/domain/reads/queries";
 import { DomainUserError } from "@sincpro/mobile/exceptions";
 import {
   applicationSession,
@@ -135,7 +137,7 @@ export interface ServiceQueryOptions extends ServiceScope {
 
 export function useServiceQuery<R>(
   bus: CommandBus,
-  command: Command<R>,
+  command: Query<R>,
   {
     enabled: requested = true,
     follows = [],
@@ -143,6 +145,7 @@ export function useServiceQuery<R>(
     ...options
   }: ServiceQueryOptions = {},
 ) {
+  requireQuery(command);
   const scope = useGeneration(options);
   const enabled = requested && scope.generation !== null;
   const [revision, refetch] = useReducer((n: number) => n + 1, 0);
@@ -151,11 +154,13 @@ export function useServiceQuery<R>(
     latest.current = command;
   }, [command]);
   const type = command.constructor;
+  const entity =
+    "entity" in command && typeof command.entity === "function" ? command.entity : undefined;
   const inputs = JSON.stringify(valuesOf(command));
   const watch = JSON.stringify(follows);
   const request = useMemo(
-    () => ({ bus, type, inputs, enabled, watch, changes, revision, scope }),
-    [bus, type, inputs, enabled, watch, changes, revision, scope],
+    () => ({ bus, type, entity, inputs, enabled, watch, changes, revision, scope }),
+    [bus, type, entity, inputs, enabled, watch, changes, revision, scope],
   );
   const [result, setResult] = useState<
     Outcome<R> & { request: typeof request; status: ServiceQueryStatus }
