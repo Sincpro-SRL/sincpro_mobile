@@ -1,10 +1,10 @@
-import { Command } from "@sincpro/client-framework";
+import { isQuery, Query } from "@sincpro/client-framework";
 import { type Criteria, type CriteriaFor, type Page, plain } from "@sincpro/criteria";
 import type { Entity } from "@sincpro/mobile/domain/entity/entity";
 import type { AnyClass } from "@sincpro/mobile/domain/entity/relations";
 
 /**
- * The reads of a local entity as Commands, the backend's `Get`, `GetMany`, `LiteralSearch` and
+ * The reads of a local entity as Queries, the backend's `Get`, `GetMany`, `LiteralSearch` and
  * `Search`. A bounded context declares one per use case with the entity it reads, and answers it
  * with an `EntityReads` Feature that has nothing to write:
  *
@@ -22,14 +22,30 @@ import type { AnyClass } from "@sincpro/mobile/domain/entity/relations";
 /** A value of the field an entity is found by (`DEFAULT_GET_ID`). */
 export type ReadKey = string | number;
 
+/** Check the runtime boundary too, before a mount or refresh can reach the bus. */
+export function requireQuery<R>(command: Query<R>): Query<R> {
+  if (!isQuery(command)) throw new TypeError("Automatic reads require a Query");
+  return command;
+}
+
 /** What `GetMany` answers: the records found, in the order asked, and the keys with none. */
 export interface Found<T> {
   records: T[];
   missing: ReadKey[];
 }
 
+/** Keep the constructor for the ORM, and its model name in serializable query inputs. */
+abstract class EntityQuery<R> extends Query<R> {
+  toJSON(): object {
+    if ("entity" in this && typeof this.entity === "function") {
+      return { ...this, entity: this.entity.name };
+    }
+    return this;
+  }
+}
+
 /** One record by its key (`DEFAULT_GET_ID`): the entity, or `AggregateNotFound`. */
-export abstract class GetQuery<T extends Entity> extends Command<T> {
+export abstract class GetQuery<T extends Entity> extends EntityQuery<T> {
   readonly criteria: Criteria<T>;
 
   constructor(
@@ -42,7 +58,7 @@ export abstract class GetQuery<T extends Entity> extends Command<T> {
 }
 
 /** Several records by their keys, in the order asked: not a page, every key is answered. */
-export abstract class GetManyQuery<T extends Entity> extends Command<Found<T>> {
+export abstract class GetManyQuery<T extends Entity> extends EntityQuery<Found<T>> {
   readonly criteria: Criteria<T>;
 
   constructor(
@@ -58,7 +74,7 @@ export abstract class GetManyQuery<T extends Entity> extends Command<Found<T>> {
  * What a select asks: the text typed, matched as the entity says (`DEFAULT_LITERAL_SEARCH`). A
  * short page in the entity's order; a blank text is its first page.
  */
-export abstract class LiteralSearchQuery<T extends Entity> extends Command<Page<T>> {
+export abstract class LiteralSearchQuery<T extends Entity> extends EntityQuery<Page<T>> {
   readonly criteria: Criteria<T>;
 
   constructor(
@@ -71,7 +87,7 @@ export abstract class LiteralSearchQuery<T extends Entity> extends Command<Page<
 }
 
 /** A page by criteria: its records, the cursor of the next page and how many match. */
-export abstract class SearchQuery<T extends Entity> extends Command<Page<T>> {
+export abstract class SearchQuery<T extends Entity> extends EntityQuery<Page<T>> {
   readonly criteria: Criteria<T>;
 
   constructor(criteria: CriteriaFor<T> = {}) {

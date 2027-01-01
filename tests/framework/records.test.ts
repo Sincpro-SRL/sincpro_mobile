@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { BoundedContext, Command, Feature } from "@sincpro/client-framework";
+import { BoundedContext, Command, Feature, Query } from "@sincpro/client-framework";
 import { type Criteria, criteria, fromRows, type Page, resource } from "@sincpro/criteria";
 import { defineRecords, RecordBatch, RecordSession } from "@sincpro/mobile/records";
 class Entry {
@@ -18,12 +18,12 @@ class Entry {
   }
 }
 const rows = [new Entry(0, "Uno"), new Entry(2, "Dos"), new Entry(3, "Tres")];
-class Get extends Command<Entry> {
+class Get extends Query<Entry> {
   constructor(readonly id: number) {
     super();
   }
 }
-class Search extends Command<Page<Entry>> {
+class Search extends Query<Page<Entry>> {
   constructor(readonly asked: Criteria<Entry>) {
     super();
   }

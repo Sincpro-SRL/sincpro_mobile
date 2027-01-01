@@ -8,6 +8,7 @@ import {
   chosen,
   Command,
   Feature,
+  Query,
   SelectionTooLarge,
   toggled,
 } from "@sincpro/client-framework";
@@ -32,7 +33,7 @@ import {
 import { memoryRouter } from "@sincpro/mobile/testing";
 
 type Row = { id: number; name: string; version: number };
-class Read extends Command<Row> {
+class Read extends Query<Row> {
   constructor(readonly id: number) {
     super();
   }
@@ -42,7 +43,7 @@ class Save extends Command<Row> {
     super();
   }
 }
-class Search extends Command<Page<Row>> {
+class Search extends Query<Page<Row>> {
   constructor(readonly asked: Criteria<Row>) {
     super();
   }

@@ -1,4 +1,4 @@
-import { Command } from "@sincpro/client-framework";
+import { Command, Query } from "@sincpro/client-framework";
 import { Entity } from "@sincpro/mobile/domain/entity";
 import { Search } from "@sincpro/mobile/domain/reads";
 import { ChecksFailed } from "@sincpro/mobile/exceptions";
@@ -15,7 +15,7 @@ export class Customer extends Entity {
 }
 
 export class ListCustomers extends Search(Customer) {}
-export class GetCustomer extends Command<Customer> {
+export class GetCustomer extends Query<Customer> {
   constructor(readonly id: string) {
     super();
   }

@@ -1,7 +1,12 @@
 import { type Failure, failureOf } from "@sincpro/client-framework";
 
 import { ChecksFailed } from "../../exceptions";
-import { type RecordIssue, type RecordKey, type Records, recordTrail } from "./definition";
+import {
+  type RecordEditor,
+  type RecordIssue,
+  type RecordKey,
+  recordTrail,
+} from "./definition";
 import { SnapshotStore } from "./store";
 
 /** A session-scoped handoff. No entity, raw error or live editor crosses the boundary. */
@@ -73,7 +78,7 @@ export class RecordSession<
   private baseline?: Readonly<D>;
   private refused: readonly RecordIssue[] = [];
   constructor(
-    readonly records: Records<T, K, D>,
+    readonly records: RecordEditor<T, K, D>,
     trail: readonly K[],
     private readonly onLeave?: () => void,
     private readonly committed?: (record: T) => void,

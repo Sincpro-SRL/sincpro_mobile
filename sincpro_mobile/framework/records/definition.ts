@@ -1,4 +1,4 @@
-import type { Command, CommandBus } from "@sincpro/client-framework";
+import type { Command, CommandBus, Query } from "@sincpro/client-framework";
 import {
   type Criteria,
   type CriteriaFor,
@@ -7,6 +7,7 @@ import {
   plain,
   resource,
 } from "@sincpro/criteria";
+import { requireQuery } from "@sincpro/mobile/domain/reads/queries";
 
 export type RecordKey = string | number;
 export interface RecordIssue {
@@ -20,8 +21,8 @@ export interface RecordDefinition<T extends object, K extends RecordKey, D exten
   bus: CommandBus;
   readBus?: CommandBus;
   key: (record: T) => K;
-  get: (key: K) => Command<T>;
-  search: (criteria: Criteria<T>) => Command<Page<T>>;
+  get: (key: K) => Query<T>;
+  search: (criteria: Criteria<T>) => Query<Page<T>>;
   draft: (record: T) => D;
   /** Carry the expected version from the original record in the write Command. */
   save: (original: T, draft: Readonly<D>) => Command<T>;
@@ -39,7 +40,7 @@ export function defineRecords<T extends object, K extends RecordKey, D extends o
     list(scope: CriteriaFor<T> = {}) {
       const fixed = plain(scope);
       return resource<T>((asked, signal) =>
-        readBus.execute(search(merge<T>(fixed, asked)), { signal }),
+        readBus.execute(requireQuery(search(merge<T>(fixed, asked))), { signal }),
       );
     },
     lookup(
@@ -51,12 +52,12 @@ export function defineRecords<T extends object, K extends RecordKey, D extends o
         throw new RangeError("Invalid lookup limit");
       return async (text: string) => {
         const asked = merge<T>(plain(query(text)), { pagination: { limit }, count: "none" });
-        const page = await readBus.execute(search(asked));
+        const page = await readBus.execute(requireQuery(search(asked)));
         return page.rows.map((row) => ({ ...describe(row), value: definition.key(row) }));
       };
     },
     read(id: K, signal?: AbortSignal) {
-      return readBus.execute(get(id), { signal });
+      return readBus.execute(requireQuery(get(id)), { signal });
     },
     write(record: T, draft: Readonly<D>) {
       return bus.execute(save(record, draft));
@@ -65,6 +66,12 @@ export function defineRecords<T extends object, K extends RecordKey, D extends o
 }
 export type Records<T extends object, K extends RecordKey, D extends object> = ReturnType<
   typeof defineRecords<T, K, D>
+>;
+
+/** The capabilities of one editable record. A detail screen never needs a collection or a transport. */
+export type RecordEditor<T extends object, K extends RecordKey, D extends object> = Pick<
+  Records<T, K, D>,
+  "key" | "read" | "draft" | "write" | "validate" | "issuesOf" | "equal"
 >;
 
 /** Stable order of the loaded rows, frozen when the user opens a record. */

@@ -10,3 +10,17 @@
 4. Ejecutar `make test` en el repositorio. `make build` prueba de nuevo ambos ejemplos como consumidores de `dist`. En `make storybook-android` abrir Framework → Cobranza y revisar Pago, Socio, Sin Red, Cuenta y Sin Cuenta.
 
 El ejemplo no requiere una API de red ni configuración de Odoo.
+
+## Cuotas con SQLite o un servicio
+
+El host compone el modelo una vez después del bootstrap. Para SQLite usa `createInstallments()` de [installments.ts](installments.ts). Para un servicio implementa `InstallmentService` y usa `serviceInstallments(service)` de [service-installments.ts](service-installments.ts). La integración del ejemplo con el servicio se prueba con un doble en memoria.
+
+[InstallmentList e InstallmentForm](InstallmentScreens.tsx) son las mismas plantillas para ambos orígenes. El host mantiene la navegación. La lista admite un `asked` de Criteria y conserva el tipo de la clave. Al abrir, el host crea una sesión y la entrega a la ficha. Al salir recarga la lista si corresponde.
+
+```tsx
+const session = new RecordSession(view.records, trail, onBack);
+await session.open(key);
+return <InstallmentForm session={session} amount={view.amount} />;
+```
+
+El fragmento muestra la transición entre el callback del host y el render de la ficha. La creación y apertura de la sesión se hacen fuera del render. El número de cuota debe ser único y estable dentro del alcance de lectura de la caja. En el repositorio de Mobile, `tests/types/installments.tsx` comprueba las dos composiciones y `tests/services/installments.test.ts` verifica identidad, filtros, paginación y edición.

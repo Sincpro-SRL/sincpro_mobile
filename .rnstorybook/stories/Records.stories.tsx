@@ -1,4 +1,4 @@
-import { BoundedContext, Command, Feature } from "@sincpro/client-framework";
+import { BoundedContext, Command, Feature, Query } from "@sincpro/client-framework";
 import { type Criteria, criteria, fromRows, type Page, resource } from "@sincpro/criteria";
 import { StaleAggregate } from "@sincpro/mobile/exceptions";
 import { installWebCrypto } from "@sincpro/mobile/infrastructure/web_crypto";
@@ -15,12 +15,12 @@ installWebCrypto();
 
 type Draft = { name: string; note: string; active: boolean };
 type Item = Draft & { id: number; version: number };
-class GetItem extends Command<Item> {
+class GetItem extends Query<Item> {
   constructor(readonly id: number) {
     super();
   }
 }
-class SearchItems extends Command<Page<Item>> {
+class SearchItems extends Query<Page<Item>> {
   constructor(readonly asked: Criteria<Item>) {
     super();
   }
