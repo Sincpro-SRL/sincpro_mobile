@@ -84,7 +84,7 @@ import {
 export const visits = defineCollection<Visit>({
   meta: metaOf(Visit),
   name: "Visit",
-  order: [{ field: "place" }],
+  order: "place",
   search: (asked, call) =>
     commonBoundedContext.execute(new CommandSearchEntities(Visit, asked), call),
 });

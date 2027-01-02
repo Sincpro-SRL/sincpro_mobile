@@ -1,5 +1,6 @@
 import {
   type Collection,
+  type Editing,
   type ListSelection,
   type RecordReading,
   useStored,
@@ -224,7 +225,9 @@ export function useRecordForm<T extends object>(
     },
     gestures: {
       change: (patch) => {
-        for (const [name, value] of Object.entries(patch)) edit.set(name, value);
+        // Each name comes with its own value: what the patch is of was checked where it was written.
+        const { set } = edit as Editing;
+        for (const [name, value] of Object.entries(patch)) set(name, value);
       },
       save,
       discard: edit.discard,

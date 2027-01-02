@@ -90,8 +90,8 @@ const orderMeta = defineMeta({
     reason: field.text({
       label: "Motivo de la urgencia",
       nullable: true,
-      visibleWhen: { field: "is_urgent", operator: "=", value: true },
-      requiredWhen: { field: "is_urgent", operator: "=", value: true },
+      visibleWhen: ["is_urgent", "=", true],
+      requiredWhen: ["is_urgent", "=", true],
     }),
     address: field.embedded(addressMeta, { label: "Dirección" }),
   },
@@ -107,7 +107,7 @@ const CUSTOMERS = [
 const customers = defineCollection({
   name: "Customer",
   rows: CUSTOMERS,
-  order: [{ field: "name" }],
+  order: "name",
 });
 
 /** Un nombre para ellos: con él, todo campo que dice «Customer» se elige de esta colección. */
@@ -145,7 +145,7 @@ const stored = new Map<string, Order>(
 const orders = defineCollection<Order>({
   meta: orderMeta,
   name: "Order",
-  order: [{ field: "number" }],
+  order: "number",
   search: () => [...stored.values()],
 });
 const order = defineRecord<Order>({
