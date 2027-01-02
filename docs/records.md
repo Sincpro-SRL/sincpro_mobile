@@ -6,6 +6,8 @@ El [ejemplo ejecutable](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/
 
 Para empezar desde un módulo probado consulta [Clientes](../examples/customers/README.md). Si ya tienes una ficha, consulta [cómo extenderla](extensions.md) y [cómo probarla](testing.md).
 
+Para dibujar la misma colección y el mismo registro que una pantalla de la web, con la ficha por su estructura, mira [Muchos y uno](collection-and-record.md). Esta página es la de `RecordSession`, que edita un borrador con su propio tipo.
+
 ## Contrato entre proyectos
 
 | Necesidad                          | API móvil                                                         | Responsabilidad del proyecto                                        |

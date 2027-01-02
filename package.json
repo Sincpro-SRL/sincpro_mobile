@@ -11,6 +11,7 @@
     "dist",
     "README.md",
     "docs/README.md",
+    "docs/collection-and-record.md",
     "docs/records.md",
     "docs/testing.md",
     "docs/extensions.md",

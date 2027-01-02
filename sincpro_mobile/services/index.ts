@@ -131,6 +131,10 @@ export {
   GetManyEntities,
 } from "@sincpro/mobile/services/reads/get_many_entities.feature";
 export {
+  CommandGroupEntities,
+  GroupEntities,
+} from "@sincpro/mobile/services/reads/group_entities.feature";
+export {
   CommandSearchEntities,
   SearchEntities,
 } from "@sincpro/mobile/services/reads/search_entities.feature";

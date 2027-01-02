@@ -13,6 +13,7 @@ component + sequence diagrams and the rationale behind each decision.
 - [Guía para agentes y revisores](agents.md)
 - [Recetas de extensión](extensions.md)
 - [Fichas con varias entidades, backend local y entrega offline](composition.md)
+- [Muchos y uno: la misma lista y la misma ficha sobre cualquier dato](collection-and-record.md)
 - [Listados, fichas, validación y lotes](records.md)
 - [TDD, dependencias aisladas, repositorios y cola](testing.md)
 

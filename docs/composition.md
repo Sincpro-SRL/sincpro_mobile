@@ -10,6 +10,7 @@ Una ficha puede tener un pago, un socio, una cuenta opcional y una lista de cuot
 | Servicios existentes con Commands                                      | `defineRecords` o `localRecords` para lecturas del contexto común               |
 | Un cliente generado, SQLite con servicios propios u otra API asíncrona | `recordsFromService` con `read`, `search`, `write`, `key` y `draft`             |
 | Varias entidades o una pantalla propia                                 | `recordView`, `RecordWorkspace` y los hooks de `@sincpro/mobile/ui/records`     |
+| Varios registros definidos con `defineRecord`, como en la web          | [`AggregatesScreen`](collection-and-record.md)                                  |
 | Aprobación local o remota                                              | El mismo Command y un Feature con el cliente generado como dependencia opcional |
 
 Mantener la definición de datos estable por sesión. Cada `recordView` nombra una entidad con contexto, por ejemplo `people.Member`. Una clave identifica una instancia dentro de esa vista. No mezclar claves numéricas y textuales en un mismo contrato. Se distinguen en el editor, pero Client serializa las claves del canal de cambios como texto. Varias vistas de la misma instancia comparten la lectura y deben compartir el mismo objeto `records`.

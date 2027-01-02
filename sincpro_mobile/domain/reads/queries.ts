@@ -1,12 +1,19 @@
 import { isQuery, Query } from "@sincpro/client-framework";
-import { type Criteria, type CriteriaFor, type Page, plain } from "@sincpro/criteria";
+import {
+  type Bucket,
+  type Criteria,
+  type CriteriaFor,
+  type Page,
+  plain,
+} from "@sincpro/criteria";
 import type { Entity } from "@sincpro/mobile/domain/entity/entity";
 import type { AnyClass } from "@sincpro/mobile/domain/entity/relations";
 
 /**
  * The reads of a local entity as Queries, the backend's `Get`, `GetMany`, `LiteralSearch` and
- * `Search`. A bounded context declares one per use case with the entity it reads, and answers it
- * with an `EntityReads` Feature that has nothing to write:
+ * `Search`, and `Group` for what a page of records cannot say: how many there are of each, and what
+ * they add up to. A bounded context declares one per use case with the entity it reads, and answers
+ * it with an `EntityReads` Feature that has nothing to write:
  *
  *     export class CommandSearchTickets extends Search(Ticket) {}
  *
@@ -96,8 +103,21 @@ export abstract class SearchQuery<T extends Entity> extends EntityQuery<Page<T>>
   }
 }
 
+/**
+ * The groups a criteria makes (`grouping`) of every record that matches it, each with what was worked
+ * out of them and the criteria that reads them.
+ */
+export abstract class GroupQuery<T extends Entity> extends EntityQuery<Page<Bucket<T>>> {
+  readonly criteria: Criteria<T>;
+
+  constructor(criteria: CriteriaFor<T> = {}) {
+    super();
+    this.criteria = plain(criteria);
+  }
+}
+
 export type ReadQuery<T extends Entity = Entity> =
-  GetQuery<T> | GetManyQuery<T> | LiteralSearchQuery<T> | SearchQuery<T>;
+  GetQuery<T> | GetManyQuery<T> | LiteralSearchQuery<T> | SearchQuery<T> | GroupQuery<T>;
 
 /** The entity a read Command was declared for (`Get(Ticket)`). */
 export type ReadsEntity<T extends Entity> = { readonly entity: AnyClass<T> };
@@ -123,6 +143,11 @@ export type LiteralSearchOf<T extends Entity> = (abstract new (
 export type SearchOf<T extends Entity> = (abstract new (
   criteria?: CriteriaFor<T>,
 ) => SearchQuery<T>) &
+  ReadsEntity<T>;
+
+export type GroupOf<T extends Entity> = (abstract new (
+  criteria?: CriteriaFor<T>,
+) => GroupQuery<T>) &
   ReadsEntity<T>;
 
 /** The base of a Command that reads one `entity` by its key: `class CommandGetTicket extends Get(Ticket) {}`. */
@@ -155,4 +180,12 @@ export function Search<T extends Entity>(entity: AnyClass<T>): SearchOf<T> {
     static readonly entity = entity;
   }
   return ReadPage;
+}
+
+/** The base of a Command that groups `entity` by criteria: how many, and what they add up to. */
+export function Group<T extends Entity>(entity: AnyClass<T>): GroupOf<T> {
+  abstract class ReadGroups extends GroupQuery<T> {
+    static readonly entity = entity;
+  }
+  return ReadGroups;
 }

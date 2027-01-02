@@ -1,6 +1,8 @@
 /**
  * CJS require() hook — patches Module._resolveFilename to redirect
- * expo-* native modules to lightweight Node.js-compatible stubs.
+ * expo-* native modules to lightweight Node.js-compatible stubs, and what
+ * draws (react-native, @sincpro/mobile-ui) to pieces a test reads and presses
+ * (`onScreen` of __stubs__/design-system.cjs).
  *
  * Must be loaded BEFORE tsx via --require so the patch is in place
  * when tsx's own Module._resolveFilename wrapper calls through.
@@ -32,13 +34,18 @@ const STUBS = {
   "expo-sharing": path.join(STUBS_DIR, "__empty__.cjs"),
   "react-native-view-shot": path.join(STUBS_DIR, "__empty__.cjs"),
   "expo-print": path.join(STUBS_DIR, "__empty__.cjs"),
-  "react-native": path.join(STUBS_DIR, "__empty__.cjs"),
 };
+
+const DESIGN_SYSTEM = path.join(STUBS_DIR, "design-system.cjs");
+// What draws, by where it is. The theme, its tokens and the utilities are data: a test reads the real ones.
+const DRAWS =
+  /^(react-native|@sincpro\/mobile-ui\/([A-Z]|views|widgets|primitives|layouts).*)$/;
 
 const _resolveFilename = Module._resolveFilename.bind(Module);
 Module._resolveFilename = function (request, parent, isMain, options) {
   if (Object.prototype.hasOwnProperty.call(STUBS, request)) {
     return STUBS[request];
   }
+  if (DRAWS.test(request)) return DESIGN_SYSTEM;
   return _resolveFilename(request, parent, isMain, options);
 };

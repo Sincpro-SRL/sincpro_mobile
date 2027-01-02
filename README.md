@@ -23,6 +23,7 @@ El host puede conservar su router y sus pantallas. El [compositor opcional y el 
 - [Recetas de extensión](docs/extensions.md)
 - [Operaciones tipadas, proveedores y contratos de Python](docs/composition.md#operaciones-independientes-de-la-pantalla)
 - [Fichas con varias entidades, backend local y entrega offline](docs/composition.md)
+- [Muchos y uno: la misma lista y la misma ficha sobre cualquier dato](docs/collection-and-record.md)
 - [Listados, fichas, validación y lotes](docs/records.md)
 - [TDD, dependencias aisladas, repositorios y cola](docs/testing.md)
 
@@ -410,6 +411,7 @@ with a document repository: pass the entity, get its type back.
 import {
   CommandFindEntities,
   CommandGetEntity,
+  CommandGroupEntities,
   CommandSearchEntities,
   commonBoundedContext,
 } from "@sincpro/mobile";
@@ -428,6 +430,14 @@ const page = await commonBoundedContext.execute(
 ); // Page<Ticket>: rows, cursor (keyset, SQL), count, meta
 const ticket = await commonBoundedContext.execute(new CommandGetEntity(Ticket, id));
 const options = await commonBoundedContext.execute(new CommandFindEntities(Ticket, typed));
+const states = await commonBoundedContext.execute(
+  new CommandGroupEntities(
+    Ticket,
+    criteria<Ticket>()
+      .groupBy("state")
+      .measures({ Total: measure.sum("total") }),
+  ),
+); // Page<Bucket<Ticket>>: how many of each state and what they add up to, over every one that matches
 ```
 
 A read is declared as a use case of its own only when it has a rule — a scope, a permission, a

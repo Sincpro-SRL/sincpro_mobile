@@ -13,7 +13,7 @@ import {
   type MemoryTracer,
   memoryTracer,
 } from "@sincpro/client-framework/testing";
-import { criteria, resource, selection } from "@sincpro/criteria";
+import { criteria, measure, resource, selection } from "@sincpro/criteria";
 
 import { sqliteDocuments } from "../../sincpro_mobile/adapters/repositories/document.repository.ts";
 import { Entity } from "../../sincpro_mobile/domain/entity/entity.ts";
@@ -23,6 +23,7 @@ import {
   CommandFindEntities,
   CommandGetEntity,
   CommandGetManyEntities,
+  CommandGroupEntities,
   CommandSearchEntities,
   commonBoundedContext,
 } from "../../sincpro_mobile/services/index.ts";
@@ -136,6 +137,63 @@ test("the reads take the criteria builder: typed fields, AND/OR written as they 
     page.rows.map((customer) => customer.name),
     ["Ana", "Dora"],
   );
+});
+
+/** A sale of the phone, with the day it was made in. */
+class Sale extends Entity {
+  region = "";
+  product = "";
+  amount = 0;
+  soldOn = new Date(2026, 0, 5);
+}
+const sales = sqliteDocuments(Sale, "generic_sales");
+
+test("any entity is grouped over every record that matches, and each group opens its own", async () => {
+  await sales.save(
+    [
+      ["North", "Bread", 100],
+      ["North", "Milk", 50],
+      ["South", "Bread", 300],
+      ["South", "Bread", 5],
+    ].map(([region, product, amount]) =>
+      Sale.obj<Sale>({ region, product, amount } as object),
+    ),
+  );
+
+  const sold = await commonBoundedContext.execute(
+    new CommandGroupEntities(
+      Sale,
+      criteria<Sale>()
+        .selection(["amount", ">", 10])
+        .groupBy("region", "product")
+        .measures({ Sold: measure.sum("amount"), Dearest: measure.max("amount") })
+        .orderGroups("-Sold"),
+    ),
+  );
+
+  assert.deepEqual(
+    sold.rows.map(({ value, count, measures }) => [value, count, measures]),
+    [
+      ["South", 1, { Sold: 300, Dearest: 300 }],
+      ["North", 2, { Sold: 150, Dearest: 100 }],
+    ],
+  );
+  const [, north] = sold.rows;
+  assert.deepEqual(
+    north.groups?.map(({ value }) => value),
+    ["Bread", "Milk"],
+  );
+  // What was asked is in the criteria that opens a group: the one of 5 is in none.
+  const [bread] = sold.rows[0].groups ?? [];
+  const opened = await commonBoundedContext.execute(
+    new CommandSearchEntities(Sale, bread.criteria),
+  );
+  assert.deepEqual(
+    opened.rows.map(({ region, amount }) => [region, amount]),
+    [["South", 300]],
+  );
+  const span = tracer.spans.find((one) => one.name === "common/GroupEntities");
+  assert.equal(span?.attributes["reads.rows"], 3);
 });
 
 test("localRecords shares its scope across SQLite pages, lookup, and direct reads, writing through the project's bus", async () => {
