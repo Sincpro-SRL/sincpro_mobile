@@ -5,17 +5,11 @@ import {
   type RecordReading,
   useStored,
 } from "@sincpro/client-framework/react";
-import {
-  explain,
-  fieldNameOf,
-  placeLabelsOf,
-  recordKeyOf,
-} from "@sincpro/client-framework/records";
+import { placeLabelsOf, recordKeyOf, refusalOf } from "@sincpro/client-framework/records";
 import type { CriteriaFor, Resource } from "@sincpro/criteria";
 import { useReading } from "@sincpro/criteria-react";
 import {
   type RecordBatch,
-  type RecordIssue,
   type RecordKey,
   RecordSelection,
   type RecordSession,
@@ -24,6 +18,7 @@ import {
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import type { RecordGestures, ShownRecord } from "./RecordView";
+import { issuesOf } from "./words";
 
 /** The rows a list draws, whoever brought them: a resource of this library (`useListing`), or a
  *  collection of client-framework (`useCollectionListing`). */
@@ -126,28 +121,13 @@ export function useCollectionListing<T extends object>(
     status,
     hasMore,
     dropped,
-    why: status === "failed" ? sentenceOf(error) : undefined,
+    why: status === "failed" ? refusalOf(error) : undefined,
     more,
     reload,
     trail,
     selection: selection ?? NOBODY_CHOOSES,
     selected: new Set(trail.filter((key) => selection?.isChosen(key) === true)),
   };
-}
-
-/** What a person reads of a failure: what happened and what to do, in client-framework's words. */
-function sentenceOf(error: unknown): string {
-  const { heading, sentence } = explain(error);
-  return sentence || heading;
-}
-
-/** What was refused of the fields, as the sections of a form place it. */
-function issuesOf<T>({ edit, meta, locale }: RecordReading<T>): RecordIssue[] {
-  return Object.entries(edit.errors).map(([place, message]) => ({
-    id: fieldNameOf(place),
-    label: placeLabelsOf(meta, [place], edit.values, locale)[0] ?? fieldNameOf(place),
-    message,
-  }));
 }
 
 /** What follows a record of client-framework on a phone, and the ones it was opened among. */
@@ -159,6 +139,9 @@ export interface RecordFormPath<T extends object> {
   /** The keys it was opened among, in their order, and how another of them is opened. */
   trail?: readonly string[];
   onMove?: (key: string) => void;
+  /** What is drawn inside it, stores itself and holds something unsaved, by their names: leaving asks
+   *  about them too. */
+  unsavedInside?: readonly string[];
 }
 
 /**
@@ -171,7 +154,7 @@ export interface RecordFormPath<T extends object> {
  */
 export function useRecordForm<T extends object>(
   reading: RecordReading<T>,
-  { onBack, onSaved, trail = [], onMove }: RecordFormPath<T> = {},
+  { onBack, onSaved, trail = [], onMove, unsavedInside = [] }: RecordFormPath<T> = {},
 ): { shown: ShownRecord<T, T>; gestures: RecordGestures<T> } {
   const { edit, meta, locale, status } = reading;
   const [asks, setAsks] = useState<{ kind: "leave" | "reload"; then: () => void }>();
@@ -191,7 +174,7 @@ export function useRecordForm<T extends object>(
   /** Goes, unless something would be lost: what is on its way is waited for, what was typed is asked. */
   const goTo = (then: () => void) => {
     if (edit.saving) next.current = then;
-    else if (edit.unsaved) setAsks({ kind: "leave", then });
+    else if (edit.unsaved || unsavedInside.length > 0) setAsks({ kind: "leave", then });
     else then();
   };
   const missing = placeLabelsOf(meta, edit.missing, edit.values, locale);
@@ -215,10 +198,11 @@ export function useRecordForm<T extends object>(
       refused: edit.failure !== null && issues.length === 0,
       why:
         status === "failed"
-          ? sentenceOf(reading.error)
+          ? refusalOf(reading.error)
           : edit.failure === null
             ? undefined
-            : sentenceOf(edit.failure),
+            : refusalOf(edit.failure),
+      unsavedInside,
       outdated: false,
       place: { position: trail.indexOf(reading.id) + 1, total: trail.length },
       asks: asks?.kind,

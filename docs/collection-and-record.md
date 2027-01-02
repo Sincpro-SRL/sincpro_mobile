@@ -45,6 +45,7 @@ Los tres primeros y el último son de `@sincpro/client-framework`, y los mismos 
 - **El mapeo está a la vista.** Una función por cada gesto, que ejecuta el caso de uso de siempre. Ninguna pieza abre un
   repositorio por su cuenta.
 - **Uno y muchos no se mezclan.** La lista entrega el registro que se tocó y la ficha recibe uno. Las une la pantalla.
+- **Cada pieza es una pantalla o una parte de otra.** La misma lista sirve sola y dentro de una ficha (`embedded`).
 
 ### Filas que la pantalla ya tiene
 
@@ -313,6 +314,7 @@ import { measure } from "@sincpro/criteria";
 import { CommandGroupEntities } from "@sincpro/mobile/services";
 
 class Sale extends Entity {
+  visit_id = "";
   product = "";
   amount = 0;
   units = 0;
@@ -360,6 +362,127 @@ export function SoldByProduct() {
 - Sin `columns` es una tabla de cifras por producto. Para abrir cada grupo y ver los suyos está `useGroups`; para una sola
   cifra, `useCount`.
 - Filas que la pantalla ya tiene se cuentan y se cruzan igual, sin definir nada: `useCollection(rows, { paging: "more" })`.
+
+### Una lista o una ficha dentro de otra pantalla
+
+`embedded` dice que la pieza es una parte de la pantalla donde se escribe: no trae barra, ni botón de volver, ni
+búsqueda. Lo demás es igual, porque es la misma.
+
+```tsx
+/** La visita y lo que se vendió en ella, en una sola pantalla. */
+export function VisitWithSales({ id, onBack, seeAll }: Opened & { seeAll: () => void }) {
+  const sold = useCollection(sales, {
+    criteria: ["visit_id", "=", id],
+    paging: "more",
+    pageSize: 5,
+  });
+  return (
+    <RecordForm
+      record={useRecord(visit, id)}
+      onBack={onBack}
+      sections={[
+        { id: "data", title: "Datos", fields: ["place", "customer_id", "isDone"] },
+        {
+          id: "sales",
+          title: "Ventas",
+          render: () => (
+            <CollectionList
+              collection={sold}
+              embedded
+              emptyLabel="Sin ventas"
+              onSeeAll={seeAll}
+            >
+              {({ product, amount }) => (
+                <Display.ListItem title={product} value={String(amount)} />
+              )}
+            </CollectionList>
+          ),
+        },
+      ]}
+    />
+  );
+}
+```
+
+- **Una lista** muestra su primera página. Lo que sigue se trae con «Ver más», o se abre aparte con `onSeeAll`.
+- **Una ficha** se guarda con su propio botón. La pantalla donde está pregunta también por ella antes de salir.
+- **Una que no existe** no dibuja el formulario de una nueva: dibuja lo que diga `absent`, o nada.
+
+### Varios registros en una pantalla, con un solo guardado
+
+Cuál depende de cuál, en qué orden se guardan y qué quedó sin guardar lo resuelve `useAggregates`, el mismo de la web.
+`AggregatesScreen` lo dibuja. Cada registro viene de donde esté: aquí la visita es de las tablas del teléfono y el
+cliente, de un servicio.
+
+```tsx
+import { defineMeta, field } from "@sincpro/client-framework";
+import { useAggregates } from "@sincpro/client-framework/react";
+import { AggregatesScreen } from "@sincpro/mobile/ui/records";
+
+type Customer = { id: string; name: string; phone: string };
+
+/** El cliente, que tiene un servicio y no el teléfono. */
+const customerOf = (service: {
+  read: (id: string) => Promise<Customer>;
+  save: (id: string, values: Partial<Customer>) => Promise<Customer>;
+}) =>
+  defineRecord<Customer>({
+    meta: defineMeta({
+      aggregate: "Customer",
+      name: "Cliente",
+      identity: "id",
+      display: "name",
+      fields: {
+        id: field.text({ readonly: true }),
+        name: field.text({ label: "Nombre", required: true }),
+        phone: field.text({ label: "Teléfono" }),
+      },
+    }),
+    name: "Customer",
+    get: (id) => service.read(id),
+    save: ({ id, values }) => service.save(id, values),
+  });
+
+/** La visita y su cliente. El cliente se lee cuando la visita dice cuál es. */
+export function VisitAndCustomer({
+  id,
+  onBack,
+  customer,
+}: Opened & { customer: ReturnType<typeof customerOf> }) {
+  const aggregates = useAggregates({
+    visit: { record: visit, opened: id },
+    customer: {
+      record: customer,
+      opened: ({ visit }) => visit.record?.customer_id,
+    },
+  });
+  const { records } = aggregates;
+  return (
+    <AggregatesScreen
+      aggregates={aggregates}
+      title={records.visit.record?.place}
+      onBack={onBack}
+    >
+      <RecordForm
+        record={records.visit}
+        embedded
+        title="Visita"
+        sections={[{ id: "data", title: "Datos", fields: ["place", "isDone"] }]}
+      />
+      <RecordForm record={records.customer} embedded title="Cliente" />
+    </AggregatesScreen>
+  );
+}
+```
+
+- Hay un solo «Guardar». Guarda uno tras otro, en el orden en que se escribieron, y se detiene en el primero que se
+  niega. Lo que ya se guardó, guardado queda.
+- Dice de cuál es lo que falta y cuál se negó, con su motivo.
+- Sin nada adentro, dibuja una ficha de cada uno.
+- Un registro que una parte leyó por su cuenta, como cada una de varias entregas, entra en el mismo guardado mientras
+  está en pantalla.
+- **Cuando deben guardarse todos o ninguno** es un caso de uso sobre todos ellos. `useAggregates(…, { store })` lo llama
+  desde el mismo botón.
 
 ## Preparar la aplicación
 
@@ -420,18 +543,26 @@ export const shell = defineAppShell({
 
 [`tests/ui/collection_and_record.test.ts`](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/tests/ui/collection_and_record.test.ts)
 corre el mapeo de arriba sobre SQLite: la página que sigue, la búsqueda, la selección, el guardado, el conflicto y la
-salida. En el teléfono, `make storybook` y **Framework / Muchos y uno**.
+salida.
+[`tests/ui/inside_a_screen.test.ts`](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/tests/ui/inside_a_screen.test.ts)
+dibuja una lista y una ficha dentro de otra pantalla, y varios registros con un solo guardado. En el teléfono,
+`make storybook` y **Framework / Muchos y uno**.
 
 ## Referencia
 
 | Pieza                                | Qué hace                                                                                              |
 | ------------------------------------ | ----------------------------------------------------------------------------------------------------- |
 | `CollectionList`                     | Dibuja una colección. `onOpen(row, trail)`, `selection`, `search={false}`, y la fila propia adentro   |
+| `CollectionList embedded`            | La misma, dentro de otra pantalla. `onSeeAll`, `emptyLabel`                                           |
 | `RecordForm`                         | Dibuja un registro. `sections`, `trail` y `onMove`, `onBack`, `onSaved`                               |
+| `RecordForm embedded`                | El mismo, dentro de otra pantalla. `absent`                                                           |
+| `AggregatesScreen`                   | Varios registros en una pantalla, con un solo guardado. `title`, `onBack`, `actions`                  |
 | `RecordField`                        | Un campo por su estructura. `as` dibuja otro control; `from` dice de dónde se elige; `onOpen` lo abre |
 | `ValueControl`                       | El control que pide un valor, para usarlo fuera de un registro                                        |
-| `useCollectionListing`, `RecordList` | Lo mismo que `CollectionList`, para una lista propia                                                  |
+| `useCollectionListing`, `RecordList` | Lo mismo que `CollectionList`, para una lista propia. `RecordRows`, dentro de otra pantalla           |
 | `useRecordForm`, `RecordView`        | Lo mismo que `RecordForm`, para una ficha propia o para interceptar el botón atrás del sistema        |
+| `RecordPart`                         | Lo mismo que `RecordForm embedded`, con el dibujo de `useRecordForm`                                  |
+| `useAggregatesForm`, `UnsavedSheet`  | Lo mismo que `AggregatesScreen`, para una pantalla propia, y la hoja que pregunta antes de salir      |
 
 | Un campo es                         | En el teléfono                                                                                                                                         |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -448,7 +579,8 @@ salida. En el teléfono, `make storybook` y **Framework / Muchos y uno**.
 
 [`RecordSession`](records.md) edita un borrador con su propio tipo, distinto del registro, y se compone con otros en un
 [espacio de trabajo](composition.md) con entregas pendientes. Este registro edita la estructura misma, con sus reglas, y
-es el de la web. Los dos se dibujan con `RecordView`, así que se ven igual.
+es el de la web. Los dos se dibujan con `RecordView`, así que se ven igual. Varios en una pantalla van con
+`AggregatesScreen` si son de estos, y con `RecordScreen.Root` si son de los otros.
 
 ## Lo que no hace
 

@@ -1,14 +1,15 @@
 import type { RecordIssue } from "@sincpro/mobile/records";
 import { Actions } from "@sincpro/mobile-ui/Actions";
-import { Dialog } from "@sincpro/mobile-ui/Dialog";
 import { Feedback } from "@sincpro/mobile-ui/Feedback";
 import { Form } from "@sincpro/mobile-ui/Form";
 import { Navigation } from "@sincpro/mobile-ui/Navigation";
+import { Typography } from "@sincpro/mobile-ui/Typography";
 import { FormViewV2 } from "@sincpro/mobile-ui/views/FormViewV2";
-import { type ReactNode, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { Keyboard, View } from "react-native";
 
 import { type RecordFieldPath, type RecordSection, sectionsWithIssues } from "./sections";
+import { UnsavedSheet } from "./UnsavedSheet";
 
 /** What a section of a form draws with: the record, what is being written, and how it is changed. Its
  *  fields are named as whoever holds the record names them. */
@@ -63,6 +64,9 @@ export interface ShownRecord<T extends object, D extends object> {
   why?: string;
   /** It could not be read again: what is on screen is from before. */
   outdated: boolean;
+  /** What is drawn inside it, stores itself and holds something unsaved, by their names: storing this
+   *  one does not store them. */
+  unsavedInside?: readonly string[];
   /** Its place among the ones it was opened from. */
   place?: { position: number; total: number };
   /** Something was asked that would lose what was typed: the person is asked first. */
@@ -83,6 +87,96 @@ export interface RecordGestures<D extends object> {
   cancel: () => void;
 }
 
+type Drawn<T extends object, D extends object> = Pick<
+  RecordViewProps<T, D>,
+  "shown" | "gestures"
+>;
+
+const isBusy = ({ status }: Pick<ShownRecord<never, never>, "status">) =>
+  status === "saving" || status === "loading";
+
+/** What its sections draw with, once it was read. */
+function fieldsOf<T extends object, D extends object>({ shown, gestures }: Drawn<T, D>) {
+  const { record, draft, issues, readonly } = shown;
+  if (!record || !draft) return null;
+  const fields: RecordFields<T, D, string> = {
+    record,
+    draft,
+    disabled: isBusy(shown) || readonly === true,
+    change: gestures.change,
+    error: (field) => issues.find((issue) => issue.id === field)?.message,
+  };
+  return fields;
+}
+
+/** Somebody stored it since, or it could not be read again: what was typed stays, and theirs is a press
+ *  away. */
+function NewerNotice<T extends object, D extends object>({ shown, gestures }: Drawn<T, D>) {
+  if (!shown.outdated && !shown.conflict) return null;
+  return (
+    <Feedback.Banner
+      action={
+        <Actions.Button
+          disabled={isBusy(shown)}
+          onPress={gestures.reload}
+          title="Recargar"
+          variant="link"
+        />
+      }
+      message={
+        shown.outdated
+          ? "No se pudo actualizar. Conservamos tu edición."
+          : "Hay una versión más reciente."
+      }
+      tone="warning"
+    />
+  );
+}
+
+/** Stores what was typed, or lets it go. */
+function SaveBar<T extends object, D extends object>({
+  shown,
+  gestures,
+  saveLabel,
+}: Drawn<T, D> & { saveLabel?: string }) {
+  const { blocked, refused, why } = shown;
+  return (
+    <Form.DirtyActions
+      blocked={blocked}
+      error={
+        refused && !blocked
+          ? (why ?? "No se pudo guardar. Revisa los cambios e inténtalo de nuevo.")
+          : undefined
+      }
+      onDiscard={gestures.discard}
+      onSave={() => {
+        Keyboard.dismiss();
+        void gestures.save();
+      }}
+      saveLabel={saveLabel}
+      saving={isBusy(shown)}
+    />
+  );
+}
+
+/** What was asked for that would lose what was typed, asked first. */
+function UnsavedOf<T extends object, D extends object>({ shown, gestures }: Drawn<T, D>) {
+  const { asks, blocked, unsavedInside = [] } = shown;
+  const inside =
+    asks === "leave" && unsavedInside.length > 0
+      ? `Falta guardar: ${unsavedInside.join(", ")}`
+      : undefined;
+  return (
+    <UnsavedSheet
+      asks={asks}
+      blocked={blocked ?? inside}
+      busy={isBusy(shown)}
+      cancel={gestures.cancel}
+      resolve={gestures.resolve}
+    />
+  );
+}
+
 /**
  * One record, drawn on a phone: its bar, its sections, what has to be corrected, and what is done with
  * what was typed when they leave. It is handed a record and its gestures, and knows nobody: the session
@@ -96,21 +190,10 @@ export function RecordView<T extends object, D extends object>({
   shown,
   gestures,
 }: RecordViewProps<T, D>) {
-  const { record, draft, issues, status, place, asks, blocked } = shown;
-  const busy = status === "saving" || status === "loading";
-  const choice = useRef<"save" | "discard" | null>(null);
-  const [closing, setClosing] = useState(false);
+  const { record, issues, status, place } = shown;
+  const busy = isBusy(shown);
   const { leave, move } = gestures;
-  const fields =
-    record && draft
-      ? {
-          record,
-          draft,
-          disabled: busy || shown.readonly === true,
-          change: gestures.change,
-          error: (field: string) => issues.find((issue) => issue.id === field)?.message,
-        }
-      : null;
+  const fields = fieldsOf({ shown, gestures });
   return (
     <FormViewV2.Root
       errorMessage={shown.why ?? "No se pudo abrir el registro."}
@@ -159,24 +242,7 @@ export function RecordView<T extends object, D extends object>({
             {fields ? (
               <View className="gap-3 pt-4">
                 <Form.Sections.Summary />
-                {shown.outdated || shown.conflict ? (
-                  <Feedback.Banner
-                    action={
-                      <Actions.Button
-                        disabled={busy}
-                        onPress={gestures.reload}
-                        title="Recargar"
-                        variant="link"
-                      />
-                    }
-                    message={
-                      shown.outdated
-                        ? "No se pudo actualizar. Conservamos tu edición."
-                        : "Hay una versión más reciente."
-                    }
-                    tone="warning"
-                  />
-                ) : null}
+                <NewerNotice gestures={gestures} shown={shown} />
                 {sections.map((section) => (
                   <Form.Sections.Panel className="gap-3" id={section.id} key={section.id}>
                     {section.render(fields)}
@@ -188,58 +254,94 @@ export function RecordView<T extends object, D extends object>({
         )}
         {shown.dirty ? (
           <FormViewV2.Footer>
-            <Form.DirtyActions
-              blocked={blocked}
-              error={
-                shown.refused && !blocked
-                  ? (shown.why ??
-                    "No se pudo guardar. Revisa los cambios e inténtalo de nuevo.")
-                  : undefined
-              }
-              onDiscard={gestures.discard}
-              onSave={() => {
-                Keyboard.dismiss();
-                void gestures.save();
-              }}
-              saving={busy}
-            />
+            <SaveBar gestures={gestures} shown={shown} />
           </FormViewV2.Footer>
         ) : null}
       </Form.Sections.Root>
-      <Dialog.ActionSheet
-        actions={[
-          ...(asks === "reload"
-            ? []
-            : [
-                {
-                  label: "Guardar y continuar",
-                  disabled: !!blocked,
-                  onPress: () => {
-                    choice.current = "save" as const;
-                  },
-                },
-              ]),
-          {
-            label: asks === "reload" ? "Descartar y recargar" : "Descartar y continuar",
-            destructive: true,
-            onPress: () => {
-              choice.current = "discard";
-            },
-          },
-        ]}
-        cancelLabel="Seguir editando"
-        message={blocked ?? "¿Qué quieres hacer con tu edición?"}
-        onClose={() => setClosing(true)}
-        onClosed={() => {
-          const decision = choice.current;
-          choice.current = null;
-          setClosing(false);
-          if (decision) gestures.resolve(decision);
-          else gestures.cancel();
-        }}
-        title="Cambios sin guardar"
-        visible={!!asks && !closing && !busy}
-      />
+      <UnsavedOf gestures={gestures} shown={shown} />
     </FormViewV2.Root>
+  );
+}
+
+/** What was refused of the fields that none of its parts names: nobody else would say it. */
+function UnsaidIssues({
+  issues,
+  sections,
+}: {
+  issues: readonly RecordIssue[];
+  sections: readonly RecordSection[];
+}) {
+  const named = sections.flatMap(({ fields = [] }) => fields);
+  const unsaid = issues.filter(({ id }) => !named.includes(id));
+  if (unsaid.length === 0) return null;
+  return (
+    <Feedback.Banner
+      message={unsaid.map(({ label, message }) => `${label}: ${message}`).join(" ")}
+      tone="danger"
+    />
+  );
+}
+
+export interface RecordPartProps<T extends object, D extends object> extends Pick<
+  RecordViewProps<T, D>,
+  "sections" | "shown" | "gestures" | "actions"
+> {
+  /** What heads it. */
+  title?: string;
+  /** The screen it is in stores it with the others: it has no buttons of its own. */
+  isStoredWithOthers?: boolean;
+}
+
+/**
+ * The same record drawn inside another screen: a sale and its invoice, one under the other. Its parts
+ * are one after the other, with no bar, and it stores itself unless the screen stores all of them
+ * (`AggregatesScreen`).
+ */
+export function RecordPart<T extends object, D extends object>({
+  title,
+  sections,
+  actions,
+  shown,
+  gestures,
+  isStoredWithOthers = false,
+}: RecordPartProps<T, D>) {
+  const fields = fieldsOf({ shown, gestures });
+  if (shown.status === "failed")
+    return (
+      <FormViewV2.Content.Group title={title}>
+        <Feedback.Error
+          message={shown.why ?? "No se pudo abrir el registro."}
+          onRetry={gestures.reload}
+        />
+      </FormViewV2.Content.Group>
+    );
+  return (
+    <FormViewV2.Content.Group title={title}>
+      {fields ? (
+        <View className="gap-3">
+          <UnsaidIssues issues={shown.issues} sections={sections} />
+          <NewerNotice gestures={gestures} shown={shown} />
+          {sections.map((section) => (
+            <View className="gap-3" key={section.id}>
+              {sections.length > 1 ? (
+                <Typography.Text semibold>{section.title}</Typography.Text>
+              ) : null}
+              {section.render(fields)}
+            </View>
+          ))}
+          {actions}
+          {shown.dirty && !isStoredWithOthers ? (
+            <SaveBar
+              gestures={gestures}
+              saveLabel={title === undefined ? undefined : `Guardar ${title}`}
+              shown={shown}
+            />
+          ) : null}
+        </View>
+      ) : (
+        <Feedback.SkeletonLayout variant="record" />
+      )}
+      <UnsavedOf gestures={gestures} shown={shown} />
+    </FormViewV2.Content.Group>
   );
 }

@@ -2,6 +2,7 @@ import { defineMeta, field, type RecordOf } from "@sincpro/client-framework";
 import {
   type Collection,
   GlobalContext,
+  useAggregates,
   useCollection,
   useRecord,
   useSelection,
@@ -14,7 +15,12 @@ import {
   SPANISH_CLIENT_COPY_TU,
 } from "@sincpro/client-framework/records";
 import { installWebCrypto } from "@sincpro/mobile/infrastructure/web_crypto";
-import { CollectionList, RecordField, RecordForm } from "@sincpro/mobile/ui/records";
+import {
+  AggregatesScreen,
+  CollectionList,
+  RecordField,
+  RecordForm,
+} from "@sincpro/mobile/ui/records";
 import { Actions } from "@sincpro/mobile-ui/Actions";
 import { Display } from "@sincpro/mobile-ui/Display";
 import { Form } from "@sincpro/mobile-ui/Form";
@@ -290,6 +296,103 @@ function FormByParts({
   );
 }
 
+// 3. Las mismas piezas dentro de otra pantalla: la lista es una parte de la ficha.
+
+const ORDER_LINES = [
+  { id: 1, product: "Cemento", units: 12 },
+  { id: 2, product: "Clavos", units: 300 },
+  { id: 3, product: "Pintura blanca", units: 4 },
+  { id: 4, product: "Brocha", units: 2 },
+];
+type OrderLine = (typeof ORDER_LINES)[number];
+
+/** Las líneas de un pedido, donde se las ponga. */
+function OrderLines({ lines, title }: { lines: Collection<OrderLine>; title?: string }) {
+  return (
+    <CollectionList collection={lines} embedded title={title}>
+      {({ product, units }) => <Display.ListItem title={product} value={String(units)} />}
+    </CollectionList>
+  );
+}
+
+const useOrderLines = () => useCollection(ORDER_LINES, { paging: "more", pageSize: 3 });
+
+function OrderWithLines() {
+  const lines = useOrderLines();
+  return (
+    <RecordForm
+      onBack={() => undefined}
+      record={useRecord(order, "o-2")}
+      sections={[
+        { id: "data", title: "Pedido", fields: ["customer_id", "state", "deliver_on"] },
+        { id: "lines", title: "Líneas", render: () => <OrderLines lines={lines} /> },
+      ]}
+    />
+  );
+}
+
+// 4. Varios registros en una pantalla, cada uno de donde esté, con un solo guardado.
+
+const contactMeta = defineMeta({
+  aggregate: "Customer",
+  name: "Cliente",
+  identity: "id",
+  display: "name",
+  fields: {
+    id: field.text({ readonly: true }),
+    name: field.text({ label: "Nombre", required: true }),
+    phone: field.text({ label: "Teléfono", required: true }),
+  },
+});
+type Contact = RecordOf<typeof contactMeta>;
+const contacts = new Map<string, Contact>(
+  CUSTOMERS.map((one, index) => [one.id, { ...one, phone: `7000000${index}` }]),
+);
+const contact = defineRecord({
+  meta: contactMeta,
+  name: "Contact",
+  get: (id) => contacts.get(id),
+  save: ({ id, values }) => {
+    if (values.phone?.startsWith("0")) throw new PhoneTaken();
+    contacts.set(id, { ...contacts.get(id)!, ...values });
+  },
+});
+class PhoneTaken extends Error {
+  static readonly failureKind = "domain";
+  constructor() {
+    super("Ese teléfono ya es de otro cliente.");
+  }
+}
+
+/** El pedido, su cliente y sus líneas. El cliente se lee cuando el pedido dice cuál es. */
+function OrderFollowUp() {
+  const aggregates = useAggregates({
+    order: { record: order, opened: "o-4" },
+    customer: {
+      record: contact,
+      opened: ({ order }) => order.record?.customer_id,
+    },
+  });
+  const { records } = aggregates;
+  const lines = useOrderLines();
+  return (
+    <AggregatesScreen
+      aggregates={aggregates}
+      onBack={() => undefined}
+      title={records.order.record?.number}
+    >
+      <RecordForm
+        embedded
+        record={records.order}
+        sections={[{ id: "data", title: "Datos", fields: ["state", "amount"] }]}
+        title="Pedido"
+      />
+      <RecordForm embedded record={records.customer} title="Cliente" />
+      <OrderLines lines={lines} title="Líneas" />
+    </AggregatesScreen>
+  );
+}
+
 const meta = {
   title: "Framework/Muchos y uno",
   parameters: { layout: "fullscreen", ownsScroll: true, ownsTopInset: true },
@@ -315,6 +418,20 @@ export const PorPartes: Story = {
   render: () => (
     <Screen>
       <OrdersScreen form={(opened, path) => <FormByParts opened={opened} {...path} />} />
+    </Screen>
+  ),
+};
+export const LineasEnLaFicha: Story = {
+  render: () => (
+    <Screen>
+      <OrderWithLines />
+    </Screen>
+  ),
+};
+export const VariosEnUnaPantalla: Story = {
+  render: () => (
+    <Screen>
+      <OrderFollowUp />
     </Screen>
   ),
 };
