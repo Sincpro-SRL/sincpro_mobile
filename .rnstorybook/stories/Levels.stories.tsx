@@ -75,7 +75,7 @@ const addressMeta = defineMeta({
 });
 const orderMeta = defineMeta({
   aggregate: "Order",
-  name: "Pedidos",
+  name: "Pedido",
   identity: "id",
   display: "number",
   search: ["number", "customer_id"],
@@ -213,6 +213,7 @@ function OrdersScreen({
       }
       onOpen={({ id }, trail) => setOpened({ id, trail })}
       selection={selection}
+      title="Pedidos"
     >
       {(row, { open, selected, toggle }) => (
         <Display.ListItem

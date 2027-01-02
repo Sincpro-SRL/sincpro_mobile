@@ -115,7 +115,7 @@ export interface RecordRowsProps<T extends object, K extends RecordKey> extends 
 /**
  * The same rows, drawn inside another screen: the lines of an order in its form. They stand one after the
  * other, with no bar and no search, and the next ones are brought when they are asked for: what is inside
- * something that scrolls does not grow by itself.
+ * something that scrolls does not grow by itself. The margin around them is the screen's.
  */
 export function RecordRows<T extends object, K extends RecordKey>({
   listing,
@@ -129,20 +129,25 @@ export function RecordRows<T extends object, K extends RecordKey>({
   const drawn = (
     <View className="gap-2">
       <DroppedNotice listing={listing} />
-      {rows.map((row, index) => {
-        const key = trail[index];
-        return (
-          <View key={reactKeyOf(key)}>
-            {children(row, {
-              open: () => onOpen?.(key, trail),
-              toggle: () => selection.toggle(key),
-              selected: selected.has(key),
-            })}
-          </View>
-        );
-      })}
-      {rows.length > 0 || status === "failed" ? null : status === "ready" ? (
-        <Typography.Text>{emptyLabel}</Typography.Text>
+      {rows.length > 0 ? (
+        <View>
+          {rows.map((row, index) => {
+            const key = trail[index];
+            return (
+              <View key={reactKeyOf(key)}>
+                {children(row, {
+                  open: () => onOpen?.(key, trail),
+                  toggle: () => selection.toggle(key),
+                  selected: selected.has(key),
+                })}
+              </View>
+            );
+          })}
+        </View>
+      ) : status === "failed" ? null : status === "ready" ? (
+        <View className="px-4">
+          <Typography.Text>{emptyLabel}</Typography.Text>
+        </View>
       ) : (
         <Feedback.SkeletonLayout variant="list" />
       )}
@@ -152,18 +157,29 @@ export function RecordRows<T extends object, K extends RecordKey>({
           onRetry={rows.length > 0 && hasMore ? more : reload}
         />
       ) : hasMore ? (
-        <Actions.Button
-          loading={status === "loadingMore"}
-          onPress={onSeeAll ?? more}
-          title={onSeeAll ? "Ver todos" : "Ver más"}
-          variant="link"
-        />
+        <View className="px-4">
+          <Actions.Button
+            loading={status === "loadingMore"}
+            onPress={onSeeAll ?? more}
+            title={onSeeAll ? "Ver todos" : "Ver más"}
+            variant="link"
+          />
+        </View>
       ) : null}
     </View>
   );
   return title === undefined ? (
     drawn
   ) : (
-    <FormViewV2.Content.Group title={title}>{drawn}</FormViewV2.Content.Group>
+    <View>
+      <FormViewV2.Content.Group
+        padding="none"
+        title={title}
+        variant="plain"
+        withMargin={false}
+      >
+        {drawn}
+      </FormViewV2.Content.Group>
+    </View>
   );
 }

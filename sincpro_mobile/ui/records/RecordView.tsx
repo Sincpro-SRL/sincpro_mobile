@@ -295,7 +295,7 @@ export interface RecordPartProps<T extends object, D extends object> extends Pic
 /**
  * The same record drawn inside another screen: a sale and its invoice, one under the other. Its parts
  * are one after the other, with no bar, and it stores itself unless the screen stores all of them
- * (`AggregatesScreen`).
+ * (`AggregatesScreen`). The margin around it is the screen's.
  */
 export function RecordPart<T extends object, D extends object>({
   title,
@@ -306,42 +306,40 @@ export function RecordPart<T extends object, D extends object>({
   isStoredWithOthers = false,
 }: RecordPartProps<T, D>) {
   const fields = fieldsOf({ shown, gestures });
-  if (shown.status === "failed")
-    return (
-      <FormViewV2.Content.Group title={title}>
-        <Feedback.Error
-          message={shown.why ?? "No se pudo abrir el registro."}
-          onRetry={gestures.reload}
-        />
-      </FormViewV2.Content.Group>
-    );
   return (
-    <FormViewV2.Content.Group title={title}>
-      {fields ? (
-        <View className="gap-3">
-          <UnsaidIssues issues={shown.issues} sections={sections} />
-          <NewerNotice gestures={gestures} shown={shown} />
-          {sections.map((section) => (
-            <View className="gap-3" key={section.id}>
-              {sections.length > 1 ? (
-                <Typography.Text semibold>{section.title}</Typography.Text>
-              ) : null}
-              {section.render(fields)}
-            </View>
-          ))}
-          {actions}
-          {shown.dirty && !isStoredWithOthers ? (
-            <SaveBar
-              gestures={gestures}
-              saveLabel={title === undefined ? undefined : `Guardar ${title}`}
-              shown={shown}
-            />
-          ) : null}
-        </View>
-      ) : (
-        <Feedback.SkeletonLayout variant="record" />
-      )}
-      <UnsavedOf gestures={gestures} shown={shown} />
-    </FormViewV2.Content.Group>
+    <View>
+      <FormViewV2.Content.Group title={title} withMargin={false}>
+        {shown.status === "failed" ? (
+          <Feedback.Error
+            message={shown.why ?? "No se pudo abrir el registro."}
+            onRetry={gestures.reload}
+          />
+        ) : fields ? (
+          <View className="gap-3">
+            <UnsaidIssues issues={shown.issues} sections={sections} />
+            <NewerNotice gestures={gestures} shown={shown} />
+            {sections.map((section) => (
+              <View className="gap-3" key={section.id}>
+                {sections.length > 1 ? (
+                  <Typography.Text semibold>{section.title}</Typography.Text>
+                ) : null}
+                {section.render(fields)}
+              </View>
+            ))}
+            {actions}
+            {shown.dirty && !isStoredWithOthers ? (
+              <SaveBar
+                gestures={gestures}
+                saveLabel={title === undefined ? undefined : `Guardar ${title}`}
+                shown={shown}
+              />
+            ) : null}
+          </View>
+        ) : (
+          <Feedback.SkeletonLayout variant="record" />
+        )}
+        <UnsavedOf gestures={gestures} shown={shown} />
+      </FormViewV2.Content.Group>
+    </View>
   );
 }
