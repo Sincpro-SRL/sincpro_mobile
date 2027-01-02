@@ -14,21 +14,25 @@ import {
   type ListSelection,
   type RecordReading,
   useCollection,
+  usePivot,
   useRecord,
   useSelection,
 } from "@sincpro/client-framework/react";
 import {
+  calculated,
   defineCollection,
   defineRecord,
   installClientCopy,
   SPANISH_CLIENT_COPY_TU,
 } from "@sincpro/client-framework/records";
+import { measure } from "@sincpro/criteria";
 import { sqliteDocuments } from "@sincpro/mobile/documents";
 import { Entity } from "@sincpro/mobile/domain/entity";
 import { metaOf } from "@sincpro/mobile/domain/reads";
 import { AggregateNotFound, StaleAggregate } from "@sincpro/mobile/exceptions";
 import {
   CommandGetEntity,
+  CommandGroupEntities,
   CommandSearchEntities,
   commonBoundedContext,
 } from "@sincpro/mobile/services";
@@ -39,7 +43,7 @@ import {
   useRecordForm,
 } from "@sincpro/mobile/ui/records/hooks";
 import { parseHTML } from "linkedom";
-import { act, createElement } from "react";
+import { act, type ComponentProps, createElement } from "react";
 import { createRoot } from "react-dom/client";
 
 /**
@@ -131,8 +135,9 @@ async function mount<T>(useScreen: () => T) {
     act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
+  const inSpanish = { language: "es" } as ComponentProps<typeof GlobalContext>;
   await act(async () => {
-    root.render(createElement(GlobalContext, null, createElement(Screen)));
+    root.render(createElement(GlobalContext, inSpanish, createElement(Screen)));
   });
   await settle();
   closing.push(() => act(async () => root.unmount()));
@@ -193,6 +198,72 @@ test("a list of the phone draws the collection: it grows, it is searched, and wh
     isLetGo = true;
   });
   assert.equal(isLetGo, true);
+});
+
+/** What the phone sold, with no connection. */
+class Sale extends Entity {
+  product = "";
+  amount = 0;
+  units = 1;
+  soldOn = new Date(2026, 0, 1);
+}
+const sales = sqliteDocuments(Sale, "levels_sales", { changes: { model: "Sale" } });
+const saleCollection = defineCollection<Sale>({
+  meta: metaOf(Sale),
+  name: "Sale",
+  search: (asked, call) =>
+    commonBoundedContext.execute(new CommandSearchEntities(Sale, asked), call),
+  group: (asked, call) =>
+    commonBoundedContext.execute(new CommandGroupEntities(Sale, asked), call),
+});
+
+test("what the phone sold is crossed by product and month, and counted again when it sells", async () => {
+  const sold = (product: string, month: number, amount: number, units: number) =>
+    Sale.obj<Sale>({
+      name: product,
+      product,
+      amount,
+      units,
+      soldOn: new Date(2026, month, 5),
+    });
+  await sales.save([
+    sold("Bread", 0, 100, 50),
+    sold("Bread", 1, 300, 100),
+    sold("Milk", 0, 90, 10),
+  ]);
+  const { now, after } = await mount(() => {
+    const collection = useCollection(saleCollection, { paging: "more", pageSize: 1 });
+    return usePivot(collection, {
+      rows: "product",
+      columns: [["soldOn", "month"]],
+      measures: {
+        Sold: measure.sum("amount"),
+        Units: measure.sum("units"),
+        Price: calculated(["Sold", "Units"], (amount, units) => amount / units),
+      },
+      order: "-Sold",
+    });
+  });
+  const table = () =>
+    now().rows.map((row) => [
+      row.names.join(" · "),
+      ...now().columns.map((column) => now().cellOf(row, column)?.measures?.Sold),
+      row.total.measures?.Price,
+    ]);
+  assert.deepEqual(
+    now().columns.map(({ names }) => names.join(" · ")),
+    ["Enero de 2026", "Febrero de 2026"],
+  );
+  assert.deepEqual(table(), [
+    ["Bread", 100, 300, 400 / 150],
+    ["Milk", 90, undefined, 9],
+  ]);
+
+  await after(() => sales.save(sold("Milk", 1, 510, 90)));
+  assert.deepEqual(table(), [
+    ["Milk", 90, 510, 6],
+    ["Bread", 100, 300, 400 / 150],
+  ]);
 });
 
 test("one that walks by pages is no list of a phone, and says so", async () => {

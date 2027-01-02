@@ -11,6 +11,7 @@ la misma del backend: lo que se escribe acá se lee igual contra un servidor.
 | Una página de una entidad para una pantalla                               | `new CommandSearchEntities(Ticket, criteria)`                     |
 | Uno por su clave, o varios                                                | `new CommandGetEntity(Ticket, id)`, `CommandGetManyEntities`      |
 | Lo que un select muestra para un texto                                    | `new CommandFindEntities(Ticket, typed)`                          |
+| Cuántos hay de cada uno y cuánto suman: un tablero, un cruce              | `new CommandGroupEntities(Ticket, criteria)`                      |
 | Una lectura con regla propia: un alcance, un permiso                      | Un caso de uso declarado: `Search(Ticket)` + `EntityReads`        |
 | Preguntas del dominio con nombre, dentro de un caso de uso                | Un repositorio propio: `class Tickets extends DocumentRepository` |
 | Todo lo que coincide, sin página (no para una pantalla)                   | `repository.fetchAll(criteria)`                                   |
@@ -108,6 +109,33 @@ Sincpro-SRL/sincpro_client_framework#46.
 | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Lo que pide quien llama sobre lo que la entidad trae por defecto | `replacedBy(defaults, asked)`: lo que nombra quien llama **reemplaza** (orden, página, conteo, specification); su filtro se suma (AND). Es el `replaced_by` del backend |
 | El alcance de un caso de uso con lo que pide quien llama         | `merge(scope, asked)`: el alcance **solo recorta**; quien llama no lo puede agrandar                                                                                    |
+
+## Grupos: cuántos hay y cuánto suman
+
+`CommandGroupEntities` responde los grupos que arma el criteria, calculados sobre **todas** las que coinciden y no sobre
+una página. Cada grupo trae su valor, cuántas tiene, lo que se calculó y el criteria que lee las suyas.
+
+```ts
+import { criteria, measure } from "@sincpro/criteria";
+
+const sold = await commonBoundedContext.execute(
+  new CommandGroupEntities(
+    Sale,
+    criteria<Sale>()
+      .selection(["state", "=", "paid"])
+      .groupBy("region", ["soldOn", "month"]) // dos niveles: cada región, y adentro cada mes
+      .measures({ Vendido: measure.sum("amount"), Mayor: measure.max("amount") })
+      .orderGroups("-Vendido"),
+  ),
+);
+const [best] = sold.rows; // value "South", count 12, measures { Vendido, Mayor }, groups: sus meses
+await commonBoundedContext.execute(new CommandSearchEntities(Sale, best.criteria)); // sus ventas, por página
+```
+
+Los grupos los arma el motor de `@sincpro/criteria`, el mismo que agrupa en el navegador: la misma pregunta da la misma
+cifra en los dos. Para eso lee todas las que coinciden, así que lo que se acota en la selección (un período, un estado)
+es lo que tarda: en una computadora de desarrollo, 10 000 filas son 46 ms y 50 000 son 216 ms. En un teléfono es más. Si
+se nota, la cifra se pide con SQL (`queryPage`, abajo).
 
 ## La entidad dice cómo se lee
 

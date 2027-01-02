@@ -1,7 +1,9 @@
 import { type Command, Feature } from "@sincpro/client-framework";
 import {
+  type Bucket,
   type Criteria,
   type CriteriaFor,
+  fromRows,
   matching,
   merge,
   type Page,
@@ -17,6 +19,7 @@ import {
   type Found,
   GetManyQuery,
   GetQuery,
+  GroupQuery,
   LiteralSearchQuery,
   type ReadKey,
   type ReadQuery,
@@ -67,8 +70,20 @@ function pageOf<T extends Entity>(
   };
 }
 
+/** The same groups, each opened by what they were cut from besides its own value. */
+function openedWithin<T>(
+  selection: Criteria<T>["selection"],
+  groups: readonly Bucket<T>[],
+): Bucket<T>[] {
+  return groups.map((group) => ({
+    ...group,
+    criteria: merge<T>({ selection }, group.criteria),
+    ...(group.groups && { groups: openedWithin(selection, group.groups) }),
+  }));
+}
+
 /**
- * The Feature that answers an entity's reads — `Get`, `GetMany`, `LiteralSearch`, `Search` —
+ * The Feature that answers an entity's reads — `Get`, `GetMany`, `LiteralSearch`, `Search`, `Group` —
  * from its document repository, the way the entity reads itself (its `DEFAULT_*`). As the
  * backend's `EntityReads`: a use case declares its Command and this Feature, and writes nothing.
  *
@@ -99,8 +114,9 @@ export abstract class EntityReads<Q extends ReadQuery<any>> extends Feature<
       return (await this.literalSearch(query)) as AnswerOf<Q>;
     }
     if (query instanceof SearchQuery) return (await this.search(query)) as AnswerOf<Q>;
+    if (query instanceof GroupQuery) return (await this.group(query)) as AnswerOf<Q>;
     throw new DomainAppError(
-      `${this.constructor.name} answers Get, GetMany, LiteralSearch and Search, not ${(query as object).constructor.name}`,
+      `${this.constructor.name} answers Get, GetMany, LiteralSearch, Search and Group, not ${(query as object).constructor.name}`,
     );
   }
 
@@ -187,6 +203,25 @@ export abstract class EntityReads<Q extends ReadQuery<any>> extends Feature<
     const page = await this.readsFrom(entity).search(this.within(scope, query.criteria));
     this.span.set({ "reads.entity": entity.name, "reads.rows": page.length });
     return pageOf(page, entity);
+  }
+
+  /**
+   * The groups the criteria makes, and what is worked out of each:
+   * 1. Every record that matches, within the scope: a figure of a page would be of a page.
+   * 2. Grouped by criteria's engine, the one a browser groups with: one question, one figure.
+   * Final: its page of groups, each with the criteria that reads its records, and how many there are.
+   */
+  protected async group(
+    query: GroupQuery<EntityOf<Q>>,
+    scope: CriteriaFor<EntityOf<Q>> = {},
+  ): Promise<Page<Bucket<EntityOf<Q>>>> {
+    const entity = this.entityOf(query);
+    const { selection, ...split } = this.within(scope, query.criteria);
+    const found = await this.readsFrom(entity).fetchAll({ selection });
+    const held = fromRows(found.toArray(), { meta: metaOf(entity) });
+    const page = await held.group!(split);
+    this.span.set({ "reads.entity": entity.name, "reads.rows": found.length });
+    return { ...page, rows: openedWithin(selection, page.rows) };
   }
 
   private within(

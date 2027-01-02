@@ -6,26 +6,26 @@ Un teléfono que ya tiene las tablas de eventos no las tira. El store crea la ta
 
 ## Piezas
 
-| Pieza                      | Dónde                                            | Qué decide                                                                               |
-| -------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------- |
-| `Entity`                   | `domain/entity/entity.ts`                        | Identidad (`uuid`), `version`, tiempos, `record`                                         |
-| `DEFAULT_*`                | estáticos de `Entity`                            | Cómo se lee: su clave, su orden, su display y cómo la encuentra un texto                 |
-| `RemoteEntity`             | el mismo archivo                                 | El `id` de Odoo (`remoteId`) y `remoteState`. No reemplaza el `uuid`                     |
-| `@check`                   | `domain/entity/checks.ts`                        | Regla sobre campos del propio agregado                                                   |
-| `valueRule`                | `domain/entity/values.ts`                        | Predicado de un valor: `parse` / `holds`                                                 |
-| `@relation`                | `domain/entity/relations.ts`                     | Otra entidad que viaja con esta. El segundo argumento es `RelationCascade`               |
-| `@mapped`                  | `infrastructure/database/mapped.ts`              | Puntero por ids a una entidad que vive sola. Cada lectura reconsulta. No se escribe      |
-| `withChangeTracking`       | `domain/entity/change_tracking.ts`               | Diff contra la última lectura. Emite `entity.updated`                                    |
-| `DomainEvent`              | `@sincpro/client-framework`                      | El hecho que el agregado registra (`record`), con su `eventName`                         |
-| `Subscriber`               | `@sincpro/client-framework` (`subscriberFor`)    | Quién ejecuta un hecho ya guardado: los bounded contexts que lo registraron              |
-| `Hook`                     | `domain/repositories/hooks.ts`                   | Qué corre el repositorio alrededor de leer, guardar y borrar                             |
-| `IRepository`              | `domain/repositories/repository.ts`              | El puerto: guardar, upsert, borrar, publicar, leer                                       |
-| `DocumentRepository`       | `adapters/repositories/document.repository.ts`   | Ese puerto sobre un `DocumentStore`                                                      |
-| `SqliteDocumentStore`      | `adapters/repositories/sqlite_document_store.ts` | La fila real: `uuid`, `version`, `data`, columnas declaradas                             |
-| `CommandSearchEntities`, … | `services/reads/`                                | Las lecturas de cualquier entidad, sin declarar nada: `Get`, `GetMany`, `Find`, `Search` |
-| `Get`, `Search`, …         | `domain/reads/queries.ts`                        | La base de una lectura declarada, cuando el caso de uso tiene una regla propia           |
-| `EntityReads`              | `framework/entity_reads.ts`                      | El Feature que las responde desde el repositorio de la entidad. No se escribe            |
-| `Outbox`                   | `domain/repositories/document_store.ts`          | `save` del evento en `stored_events` y `schedule` de la entrega (`eventOutbox()`)        |
+| Pieza                      | Dónde                                            | Qué decide                                                                                        |
+| -------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `Entity`                   | `domain/entity/entity.ts`                        | Identidad (`uuid`), `version`, tiempos, `record`                                                  |
+| `DEFAULT_*`                | estáticos de `Entity`                            | Cómo se lee: su clave, su orden, su display y cómo la encuentra un texto                          |
+| `RemoteEntity`             | el mismo archivo                                 | El `id` de Odoo (`remoteId`) y `remoteState`. No reemplaza el `uuid`                              |
+| `@check`                   | `domain/entity/checks.ts`                        | Regla sobre campos del propio agregado                                                            |
+| `valueRule`                | `domain/entity/values.ts`                        | Predicado de un valor: `parse` / `holds`                                                          |
+| `@relation`                | `domain/entity/relations.ts`                     | Otra entidad que viaja con esta. El segundo argumento es `RelationCascade`                        |
+| `@mapped`                  | `infrastructure/database/mapped.ts`              | Puntero por ids a una entidad que vive sola. Cada lectura reconsulta. No se escribe               |
+| `withChangeTracking`       | `domain/entity/change_tracking.ts`               | Diff contra la última lectura. Emite `entity.updated`                                             |
+| `DomainEvent`              | `@sincpro/client-framework`                      | El hecho que el agregado registra (`record`), con su `eventName`                                  |
+| `Subscriber`               | `@sincpro/client-framework` (`subscriberFor`)    | Quién ejecuta un hecho ya guardado: los bounded contexts que lo registraron                       |
+| `Hook`                     | `domain/repositories/hooks.ts`                   | Qué corre el repositorio alrededor de leer, guardar y borrar                                      |
+| `IRepository`              | `domain/repositories/repository.ts`              | El puerto: guardar, upsert, borrar, publicar, leer                                                |
+| `DocumentRepository`       | `adapters/repositories/document.repository.ts`   | Ese puerto sobre un `DocumentStore`                                                               |
+| `SqliteDocumentStore`      | `adapters/repositories/sqlite_document_store.ts` | La fila real: `uuid`, `version`, `data`, columnas declaradas                                      |
+| `CommandSearchEntities`, … | `services/reads/`                                | Las lecturas de cualquier entidad, sin declarar nada: `Get`, `GetMany`, `Find`, `Search`, `Group` |
+| `Get`, `Search`, …         | `domain/reads/queries.ts`                        | La base de una lectura declarada, cuando el caso de uso tiene una regla propia                    |
+| `EntityReads`              | `framework/entity_reads.ts`                      | El Feature que las responde desde el repositorio de la entidad. No se escribe                     |
+| `Outbox`                   | `domain/repositories/document_store.ts`          | `save` del evento en `stored_events` y `schedule` de la entrega (`eventOutbox()`)                 |
 
 `StoreMode.LOCAL` guarda el documento y no encola. `StoreMode.RELAY` guarda el documento y deja cada evento que el agregado registró en el outbox, dentro de la misma transacción.
 
@@ -204,12 +204,13 @@ const { records, missing } = await commonBoundedContext.execute(
 const options = await commonBoundedContext.execute(new CommandFindEntities(Ticket, typed)); // un select
 ```
 
-| Command                                          | Responde                                                          |
-| ------------------------------------------------ | ----------------------------------------------------------------- |
-| `CommandGetEntity(Entity, id, criteria?)`        | La entidad por su clave (`DEFAULT_GET_ID`), o `AggregateNotFound` |
-| `CommandGetManyEntities(Entity, ids, criteria?)` | `{ records, missing }`, en el orden pedido                        |
-| `CommandFindEntities(Entity, text?, criteria?)`  | `Page<T>` corta (8): lo que un select muestra para el texto       |
-| `CommandSearchEntities(Entity, criteria?)`       | `Page<T>`: la página, su cursor y el conteo                       |
+| Command                                          | Responde                                                           |
+| ------------------------------------------------ | ------------------------------------------------------------------ |
+| `CommandGetEntity(Entity, id, criteria?)`        | La entidad por su clave (`DEFAULT_GET_ID`), o `AggregateNotFound`  |
+| `CommandGetManyEntities(Entity, ids, criteria?)` | `{ records, missing }`, en el orden pedido                         |
+| `CommandFindEntities(Entity, text?, criteria?)`  | `Page<T>` corta (8): lo que un select muestra para el texto        |
+| `CommandSearchEntities(Entity, criteria?)`       | `Page<T>`: la página, su cursor y el conteo                        |
+| `CommandGroupEntities(Entity, criteria)`         | `Page<Bucket<T>>`: los grupos que arma el criteria, con sus cifras |
 
 Pasan por el bus como cualquier Command: cada una tiene su span (`common/SearchEntities`, con `reads.entity: "Ticket"`), su tipo de falla y su reporte. Desde un caso de uso de la app se ejecutan como hijos de su corrida: `this.commonBoundedContext.execute(new CommandSearchEntities(Ticket, criteria))`.
 
@@ -256,8 +257,9 @@ export class SearchOpenTickets extends EntityReads<CommandSearchOpenTickets> {
 | `GetMany(Ticket)`       | `(ids, criteria?)`   | `{ records, missing }`          |
 | `LiteralSearch(Ticket)` | `(text?, criteria?)` | `Page<Ticket>` corta (8)        |
 | `Search(Ticket)`        | `(criteria?)`        | `Page<Ticket>`                  |
+| `Group(Ticket)`         | `(criteria?)`        | `Page<Bucket<Ticket>>`          |
 
-El alcance (`super.search(query, scope)`) se suma al filtro de quien llama. Lo mismo con `get`, `getMany` y `literalSearch`. Un Feature puede responder varias lecturas de su entidad (`feature([CommandGetTicket, CommandFindTickets])` con `EntityReads<CommandGetTicket | CommandFindTickets>`). Lee del repositorio registrado para la entidad; otro se elige sobrescribiendo `readsFrom(entity)`. `AggregateNotFound` es `not_found`: la ejecución termina `refused` y no se reporta.
+El alcance (`super.search(query, scope)`) se suma al filtro de quien llama. Lo mismo con `get`, `getMany`, `literalSearch` y `group`. Un Feature puede responder varias lecturas de su entidad (`feature([CommandGetTicket, CommandFindTickets])` con `EntityReads<CommandGetTicket | CommandFindTickets>`). Lee del repositorio registrado para la entidad; otro se elige sobrescribiendo `readsFrom(entity)`. `AggregateNotFound` es `not_found`: la ejecución termina `refused` y no se reporta.
 
 Sin regla, no se declara: `CommandSearchEntities(Ticket, …)` ya lo hace, y un `class CommandSearchTickets extends Search(Ticket) {}` vacío solo agrega un nombre.
 

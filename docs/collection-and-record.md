@@ -53,6 +53,9 @@ Sin entidad, sin estructura y sin servidor. Salen en el orden en que se dieron.
 ```tsx
 import { type Collection, useCollection } from "@sincpro/client-framework/react";
 import { CollectionList } from "@sincpro/mobile/ui/records";
+import { Display } from "@sincpro/mobile-ui/Display";
+
+type MoveLine = { account: string; amount: number };
 
 /** Una lista con nombre propio: recibe una colección, sea de quien sea, y solo dice cómo se ve. */
 function MoveLinesList({ lines }: { lines: Collection<MoveLine> }) {
@@ -63,17 +66,65 @@ function MoveLinesList({ lines }: { lines: Collection<MoveLine> }) {
   );
 }
 
-<MoveLinesList lines={useCollection(move.lines, { paging: "more" })} />;
+/** El asiento ya trae sus líneas: no hay a quién pedirlas. */
+export function MoveScreen({ lines }: { lines: readonly MoveLine[] }) {
+  return <MoveLinesList lines={useCollection(lines, { paging: "more" })} />;
+}
 ```
 
 La lista de un teléfono crece mientras se baja, así que su colección se abre con `paging: "more"`.
 
 ### Las tablas del teléfono, por sus casos de uso
 
-Las lecturas genéricas ya son casos de uso de este paquete. La escritura es la del negocio.
+Lo que la aplicación ya tiene es su entidad y los casos de uso que la cambian, cada uno con su `Feature`:
+
+```ts
+import { BoundedContext, Command } from "@sincpro/client-framework";
+import type { Selection } from "@sincpro/client-framework/records";
+import { Entity } from "@sincpro/mobile/domain/entity";
+
+class Visit extends Entity {
+  place = "";
+  customer_id = "";
+  photo = "";
+  isDone = false;
+}
+const visitsBoundedContext = new BoundedContext("visits");
+
+class CommandEditVisit extends Command<Visit> {
+  constructor(
+    readonly uuid: string,
+    readonly version: number,
+    readonly values: Partial<Visit>,
+  ) {
+    super();
+  }
+}
+class CommandCloseVisit extends Command<Visit> {
+  constructor(
+    readonly uuid: string,
+    readonly version: number,
+    readonly place: string,
+  ) {
+    super();
+  }
+}
+class CommandAssignVisits extends Command<number> {
+  constructor(
+    readonly chosen: Selection<Visit>,
+    readonly seller: string,
+  ) {
+    super();
+  }
+}
+```
+
+Lo que se agrega es quién responde por muchas y quién por una. Leer ya es un caso de uso de este paquete; escribir es el
+del negocio.
 
 ```ts
 import { defineCollection, defineRecord } from "@sincpro/client-framework/records";
+import type { Criteria } from "@sincpro/criteria";
 import { metaOf } from "@sincpro/mobile/domain/reads";
 import {
   CommandGetEntity,
@@ -81,7 +132,7 @@ import {
   commonBoundedContext,
 } from "@sincpro/mobile/services";
 
-export const visits = defineCollection({
+const visits = defineCollection({
   meta: metaOf(Visit),
   name: "Visit",
   order: "place",
@@ -93,7 +144,7 @@ export const visits = defineCollection({
   },
 });
 
-export const visit = defineRecord({
+const visit = defineRecord({
   meta: metaOf(Visit),
   name: "Visit",
   get: (id, call) => commonBoundedContext.execute(new CommandGetEntity(Visit, id), call),
@@ -116,28 +167,50 @@ operaciones de su servicio en lugar de estas funciones.
 ### La ficha, sola o por partes
 
 ```tsx
-// Cada campo por lo que su estructura dice
-<RecordForm record={useRecord(visit, id)} onBack={close} />
+import { useRecord } from "@sincpro/client-framework/react";
+import { RecordForm } from "@sincpro/mobile/ui/records";
+import { Actions } from "@sincpro/mobile-ui/Actions";
 
-// Por partes: unas por el nombre de sus campos, otra dibujada por la pantalla
-<RecordForm
-  record={record}
-  title="Visita"
-  trail={trail}
-  onMove={open}
-  onBack={close}
-  onSaved={(stored) => print(stored)}
-  sections={[
-    { id: "data", title: "Datos", fields: ["place", "customer_id", "isDone"] },
-    {
-      id: "photo",
-      title: "Foto",
-      render: ({ record, change, disabled }) => (
-        <Camera disabled={disabled} photo={record.photo} onTaken={(photo) => change({ photo })} />
-      ),
-    },
-  ]}
-/>
+type Opened = {
+  id: string;
+  trail: readonly string[];
+  onMove: (id: string) => void;
+  onBack: () => void;
+};
+
+/** Cada campo por lo que su estructura dice. */
+export function VisitForm({ id, onBack }: Opened) {
+  return <RecordForm record={useRecord(visit, id)} onBack={onBack} />;
+}
+
+/** Por partes: unas por el nombre de sus campos, otra dibujada por la pantalla. */
+export function VisitByParts({
+  id,
+  takePhoto,
+  ...path
+}: Opened & { takePhoto: () => Promise<string> }) {
+  return (
+    <RecordForm
+      record={useRecord(visit, id)}
+      title="Visita"
+      {...path}
+      sections={[
+        { id: "data", title: "Datos", fields: ["place", "customer_id", "isDone"] },
+        {
+          id: "photo",
+          title: "Foto",
+          render: ({ record, change, disabled }) => (
+            <Actions.Button
+              disabled={disabled}
+              onPress={async () => change({ photo: await takePhoto() })}
+              title={record.photo ? "Tomar otra foto" : "Tomar la foto"}
+            />
+          ),
+        },
+      ]}
+    />
+  );
+}
 ```
 
 Lo que falta se dice antes de guardar. Un rechazo sale con las palabras del caso de uso. Si otro guardó antes, no se
@@ -149,28 +222,112 @@ Se escribe donde se define y queda en lo que está en pantalla. Nadie vuelve a d
 que pide no compila.
 
 ```tsx
-const record = useRecord(visit, id);
-const { close } = record.commands;
+import { useSelection } from "@sincpro/client-framework/react";
 
-<RecordForm
-  record={record}
-  actions={
-    <Actions.Button
-      disabled={close.busy}
-      onPress={() => void close.run({ place })}
-      title="Cerrar la visita"
+/** Cerrar la que está en pantalla. */
+export function VisitToClose({ id, place }: { id: string; place: string }) {
+  const record = useRecord(visit, id);
+  const { close } = record.commands;
+  return (
+    <RecordForm
+      record={record}
+      actions={
+        <Actions.Button
+          disabled={close.busy}
+          onPress={() => void close.run({ place })}
+          title="Cerrar la visita"
+        />
+      }
     />
-  }
-/>;
+  );
+}
 
-const list = useCollection(visits, { paging: "more" });
-const chosen = useSelection(list);
-await list.commands.assign.run(chosen.selection, { seller: "ana" }); // todos juntos, un solo caso de uso
+/** Asignar las elegidas, todas juntas: un solo caso de uso. */
+export function VisitsToAssign({ seller }: { seller: string }) {
+  const list = useCollection(visits, { paging: "more" });
+  const chosen = useSelection(list);
+  const { assign } = list.commands;
+  return (
+    <CollectionList
+      collection={list}
+      selection={chosen}
+      footer={
+        <Actions.Button
+          disabled={chosen.size === 0 || assign.busy}
+          onPress={() => void assign.run(chosen.selection, { seller })}
+          title={`Asignar ${chosen.size}`}
+        />
+      }
+    >
+      {({ place }, { toggle }) => <Display.ListItem onPress={toggle} title={place} />}
+    </CollectionList>
+  );
+}
 ```
 
 `run` ejecuta el caso de uso del teléfono con el registro como está al tocar el botón. Al terminar, el registro se vuelve
 a leer una vez y lo que se estaba escribiendo sigue ahí. Si se negó, `close.error` dice por qué. `record.remove`,
 `record.archive` y `record.restore` están cuando alguien los hace y mientras se pueden hacer.
+
+### Contar, sumar y cruzar lo que hay en el teléfono
+
+Quien define la colección dice también quién la agrupa. Es otro caso de uso de este paquete, y con eso la colección que
+se ve en una lista se cruza en una tabla, sin señal:
+
+```tsx
+import { usePivot } from "@sincpro/client-framework/react";
+import { calculated } from "@sincpro/client-framework/records";
+import { measure } from "@sincpro/criteria";
+import { CommandGroupEntities } from "@sincpro/mobile/services";
+
+class Sale extends Entity {
+  product = "";
+  amount = 0;
+  units = 0;
+  soldOn = new Date();
+}
+const sales = defineCollection<Sale>({
+  meta: metaOf(Sale),
+  name: "Sale",
+  search: (asked, call) =>
+    commonBoundedContext.execute(new CommandSearchEntities(Sale, asked), call),
+  group: (asked, call) =>
+    commonBoundedContext.execute(new CommandGroupEntities(Sale, asked), call),
+});
+
+/** Cada producto, lo que vendió en todos los meses y a qué precio; primero el que más vendió. */
+export function SoldByProduct() {
+  const products = usePivot(useCollection(sales, { paging: "more" }), {
+    rows: "product",
+    columns: [["soldOn", "month"]],
+    measures: {
+      Vendido: measure.sum("amount"),
+      Unidades: measure.sum("units"),
+      Precio: calculated(["Vendido", "Unidades"], (amount, units) => amount / units),
+    },
+    order: "-Vendido",
+  });
+  return products.rows.map((product) => (
+    <Display.ListItem
+      key={product.key}
+      subtitle={products.columns
+        .filter((month) => products.cellOf(product, month) !== undefined)
+        .map((month) => month.names.join(" · "))
+        .join(", ")}
+      title={product.names.join(" · ")}
+      value={String(product.total.measures?.Vendido)}
+    />
+  ));
+}
+```
+
+- Las cifras son de **todas** las que coinciden con lo que la lista busca, no de las que están cargadas.
+- Cada fila y cada columna dice cómo se llama (`names`): «Pagada» y no `paid`, «Enero de 2026» y no `2026-01`.
+- Un campo que la estructura no tiene no compila.
+- Al vender otra, la tabla se vuelve a contar sola.
+- Sin `columns` es una tabla de cifras por producto. Para abrir cada grupo y ver los suyos está `useGroups`; para una sola
+  cifra, `useCount`.
+- Filas que la pantalla ya tiene se cuentan y se cruzan igual, sin definir nada: `useCollection(rows, { paging: "more" })`.
 
 ## Preparar la aplicación
 
@@ -179,9 +336,26 @@ aplicación declara. Las palabras del client vienen en inglés hasta que se inst
 
 ```tsx
 import { GlobalContext } from "@sincpro/client-framework/react";
-import { installClientCopy, SPANISH_CLIENT_COPY_TU } from "@sincpro/client-framework/records";
+import {
+  defineEntity,
+  installClientCopy,
+  SPANISH_CLIENT_COPY_TU,
+} from "@sincpro/client-framework/records";
+import { defineAppShell, DomainModule } from "@sincpro/mobile";
+import { sqliteDocuments } from "@sincpro/mobile/documents";
+import type { ReactNode } from "react";
 
 installClientCopy(SPANISH_CLIENT_COPY_TU);
+
+/** Un nombre para los clientes: todo campo que apunta a «Customer» se elige de esta colección. */
+const customerEntity = defineEntity({
+  boundedContext: "sales",
+  name: "Customer",
+  collection: defineCollection({
+    name: "Customer",
+    rows: [{ id: "c-1", name: "Ferretería Sur" }],
+  }),
+});
 
 const RecordsProvider = ({ children }: { children: ReactNode }) => (
   <GlobalContext currency="BOB" entities={[customerEntity]} language="es">
@@ -189,7 +363,25 @@ const RecordsProvider = ({ children }: { children: ReactNode }) => (
   </GlobalContext>
 );
 
-const shell = defineAppShell({ domains: [visitsModule], providers: [RecordsProvider] });
+class VisitsModule extends DomainModule {
+  readonly key = "visits";
+  readonly name = "Visitas";
+
+  override repositories() {
+    return {
+      visits: sqliteDocuments(Visit, "visits", { changes: { model: "Visit" } }),
+      sales: sqliteDocuments(Sale, "sales", { changes: { model: "Sale" } }),
+    };
+  }
+  override boundedContexts() {
+    return [visitsBoundedContext];
+  }
+}
+
+export const shell = defineAppShell({
+  domains: [new VisitsModule()],
+  providers: [RecordsProvider],
+});
 ```
 
 ## Ejemplo ejecutable

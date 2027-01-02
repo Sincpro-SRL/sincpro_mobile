@@ -19,6 +19,7 @@ test("a consumer receives the guides, runnable example and every local link from
     "docs/sqlite-amounts.md",
     "docs/composer.md",
     "examples/collections/README.md",
+    "docs/collection-and-record.md",
     "docs/records.md",
     "docs/testing.md",
     "docs/agents.md",
@@ -80,6 +81,11 @@ test("every TypeScript snippet in the guides type-checks beside the consumer exa
       snippets.set(path, ts.createSourceFile(path, source, options.target));
     }
   }
+  // Una página que se lee de arriba abajo, de la entidad a la pantalla: sus bloques son un solo programa.
+  const page = readFileSync("docs/collection-and-record.md", "utf8");
+  const whole = [...page.matchAll(/```tsx?\n([\s\S]+?)```/g)].map(([, source]) => source);
+  const screens = join(base, "collection-and-record-guide.tsx");
+  snippets.set(screens, ts.createSourceFile(screens, whole.join("\n"), options.target));
   assert.ok(snippets.size > 0);
   const original = host.getSourceFile;
   host.getSourceFile = (file, ...args) => snippets.get(file) ?? original(file, ...args);
