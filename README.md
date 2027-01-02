@@ -23,6 +23,7 @@ El host puede conservar su router y sus pantallas. El [compositor opcional y el 
 - [Recetas de extensión](docs/extensions.md)
 - [Operaciones tipadas, proveedores y contratos de Python](docs/composition.md#operaciones-independientes-de-la-pantalla)
 - [Fichas con varias entidades, backend local y entrega offline](docs/composition.md)
+- [Muchos y uno: la misma lista y la misma ficha sobre cualquier dato](docs/collection-and-record.md)
 - [Listados, fichas, validación y lotes](docs/records.md)
 - [TDD, dependencias aisladas, repositorios y cola](docs/testing.md)
 

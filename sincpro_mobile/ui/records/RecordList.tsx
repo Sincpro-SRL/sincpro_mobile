@@ -3,11 +3,11 @@ import { Feedback } from "@sincpro/mobile-ui/Feedback";
 import { ListViewV2 } from "@sincpro/mobile-ui/views/ListViewV2";
 import type { ReactNode } from "react";
 
-import type { useListing } from "./hooks";
+import type { ListedRows } from "./hooks";
 
 export interface RecordListProps<T extends object, K extends RecordKey> {
   name: string;
-  listing: ReturnType<typeof useListing<T, K>>;
+  listing: ListedRows<T, K>;
   searchQuery?: string;
   onSearch?: (query: string) => void;
   onBack?: () => void;
@@ -41,7 +41,7 @@ export function RecordList<T extends object, K extends RecordKey>({
   }));
   return (
     <ListViewV2.Root
-      errorMessage="No se pudo cargar la lista."
+      errorMessage={listing.why ?? "No se pudo cargar la lista."}
       hasError={failed && !items.length}
       hasMore={listing.hasMore && !failed}
       items={items}
@@ -77,7 +77,7 @@ export function RecordList<T extends object, K extends RecordKey>({
       )}
       {failed && items.length ? (
         <Feedback.Error
-          message="No se pudo completar la lectura."
+          message={listing.why ?? "No se pudo completar la lectura."}
           onRetry={listing.hasMore ? listing.more : listing.reload}
         />
       ) : null}

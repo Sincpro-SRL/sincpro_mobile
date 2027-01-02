@@ -6,6 +6,8 @@ El [ejemplo ejecutable](https://github.com/Sincpro-SRL/sincpro_mobile/blob/main/
 
 Para empezar desde un módulo probado consulta [Clientes](../examples/customers/README.md). Si ya tienes una ficha, consulta [cómo extenderla](extensions.md) y [cómo probarla](testing.md).
 
+Para dibujar la misma colección y el mismo registro que una pantalla de la web, con la ficha por su estructura, mira [Muchos y uno](collection-and-record.md). Esta página es la de `RecordSession`, que edita un borrador con su propio tipo.
+
 ## Contrato entre proyectos
 
 | Necesidad                          | API móvil                                                         | Responsabilidad del proyecto                                        |
@@ -56,41 +58,6 @@ Crea `const customers = activeCustomers(module)` y `const source = customers.lis
 La clave debe coincidir con `DEFAULT_GET_ID()`. El mismo alcance se aplica a página, búsqueda literal con `customers.find(text)`, selector y lectura directa. `list(extra)` añade criterios solo a esa lista. Los filtros de presentación no sustituyen el control de acceso en el caso de uso. El Command de escritura devuelve la entidad confirmada con la misma clave. El repositorio comprueba la versión y comunica un conflicto si otra operación la cambió.
 
 Para proyecciones o fuentes de otro tipo usa `defineRecords<T, K, Draft>` de `@sincpro/mobile/records`. Añade `get(key)` y `search(criteria)` que construyen Commands de `T` y `Page<T>`. Por defecto se ejecutan en `bus`. Puedes indicar otro `readBus`. El selector `records.lookup(text => criteria, row => ({ label: row.name }), 25)` devuelve una función asíncrona con opciones cuya propiedad `value` es la clave de la entidad.
-
-## La misma entidad que en Web
-
-Un registro puede estar en una tabla del teléfono, en un servicio o en la API de otra empresa, y la pantalla no lo sabe: recibe la entidad con sus registros, como en Web. `DocumentRecords` presenta un repositorio SQLite con la interfaz común de client-framework (`RecordRepository`).
-
-```ts
-import { entity, records } from "@sincpro/client-framework";
-import { DocumentRecords, sqliteDocuments } from "@sincpro/mobile/documents";
-import { metaOf } from "@sincpro/mobile/domain/reads";
-
-// Dominio: qué es un ticket
-export const ticketEntity = entity<Ticket>("support:ticket", {
-  model: "Ticket",
-  meta: metaOf(Ticket),
-});
-
-// Infraestructura: dónde están
-const tickets = sqliteDocuments(Ticket, "tickets", { changes: { model: "Ticket" } });
-export const supportTickets = records(ticketEntity, new DocumentRecords(tickets));
-```
-
-| Para dibujar con                        | Se usa                                                                                                         |
-| --------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Una pantalla propia, igual que en Web   | `useListing(supportTickets)` y `useRecord(supportTickets, id)` de `@sincpro/client-framework/react`            |
-| `RecordList` y `RecordScreen` de Mobile | `editableRecords(supportTickets, { draft: ({ title }) => ({ title }) })`, y con eso `list()` y `RecordSession` |
-
-`editableRecords` toma los registros de cualquier fuente. Si los contesta un servicio, lleva también sus `operations`.
-
-- El registro es la entidad, con sus métodos. Guardar la lee de nuevo y cambia esa: la que está en pantalla no se toca, y si otra operación la guardó antes es un conflicto.
-- Una clave que es un número se dice: `new DocumentRecords<Installment, number>(installments)`.
-- Una regla va en un caso de uso sobre la operación (`AnsweredByRepository`), no en el repositorio.
-- Con `changes`, lo que guarda un cron o una sincronización también llega a la pantalla.
-- Una fuente propia se comprueba con las mismas pruebas que esta: `repositoryChecks` de `@sincpro/client-framework/testing`.
-
-La interfaz y cómo escribir otra fuente están en [la guía de client-framework](https://github.com/Sincpro-SRL/sincpro_client_framework/blob/main/docs/records/repositories.md).
 
 ## Del listado al editor
 

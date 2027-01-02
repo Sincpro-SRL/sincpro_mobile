@@ -33,7 +33,7 @@ import {
 import { Keyboard, View } from "react-native";
 
 import { useListing } from "./hooks";
-import type { RecordFields } from "./RecordScreen";
+import type { RecordFields } from "./RecordView";
 
 export function useRecordWorkspace(feed?: ChangeFeed, actions?: RecordActionScope) {
   const workspace = useMemo(() => new RecordWorkspace(feed, actions), [feed, actions]);
