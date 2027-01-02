@@ -81,23 +81,31 @@ import {
   commonBoundedContext,
 } from "@sincpro/mobile/services";
 
-export const visits = defineCollection<Visit>({
+export const visits = defineCollection({
   meta: metaOf(Visit),
   name: "Visit",
   order: "place",
-  search: (asked, call) =>
+  search: (asked: Criteria<Visit>, call) =>
     commonBoundedContext.execute(new CommandSearchEntities(Visit, asked), call),
+  commands: {
+    assign: (chosen, { seller }: { seller: string }, call) =>
+      visitsBoundedContext.execute(new CommandAssignVisits(chosen, seller), call),
+  },
 });
 
-export const visit = defineRecord<Visit>({
+export const visit = defineRecord({
   meta: metaOf(Visit),
   name: "Visit",
   get: (id, call) => commonBoundedContext.execute(new CommandGetEntity(Visit, id), call),
   save: ({ original, values }, call) =>
     visitsBoundedContext.execute(
-      new CommandCloseVisit(original.uuid!, original.version!, values),
+      new CommandEditVisit(original.uuid!, original.version!, values),
       call,
     ),
+  commands: {
+    close: ({ uuid, version }: Visit, { place }: { place: string }, call) =>
+      visitsBoundedContext.execute(new CommandCloseVisit(uuid, version, place), call),
+  },
 });
 ```
 
@@ -134,6 +142,35 @@ operaciones de su servicio en lugar de estas funciones.
 
 Lo que falta se dice antes de guardar. Un rechazo sale con las palabras del caso de uso. Si otro guardó antes, no se
 sobrescribe nada. Volver, pasar a otro registro o recargar con algo escrito pregunta primero.
+
+### Lo que se puede hacer con uno, y con los elegidos
+
+Se escribe donde se define y queda en lo que está en pantalla. Nadie vuelve a decir cuál visita es, y olvidarse de lo
+que pide no compila.
+
+```tsx
+const record = useRecord(visit, id);
+const { close } = record.commands;
+
+<RecordForm
+  record={record}
+  actions={
+    <Actions.Button
+      disabled={close.busy}
+      onPress={() => void close.run({ place })}
+      title="Cerrar la visita"
+    />
+  }
+/>;
+
+const list = useCollection(visits, { paging: "more" });
+const chosen = useSelection(list);
+await list.commands.assign.run(chosen.selection, { seller: "ana" }); // todos juntos, un solo caso de uso
+```
+
+`run` ejecuta el caso de uso del teléfono con el registro como está al tocar el botón. Al terminar, el registro se vuelve
+a leer una vez y lo que se estaba escribiendo sigue ahí. Si se negó, `close.error` dice por qué. `record.remove`,
+`record.archive` y `record.restore` están cuando alguien los hace y mientras se pueden hacer.
 
 ## Preparar la aplicación
 

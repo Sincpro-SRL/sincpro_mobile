@@ -15,6 +15,7 @@ import {
 } from "@sincpro/client-framework/records";
 import { installWebCrypto } from "@sincpro/mobile/infrastructure/web_crypto";
 import { CollectionList, RecordField, RecordForm } from "@sincpro/mobile/ui/records";
+import { Actions } from "@sincpro/mobile-ui/Actions";
 import { Display } from "@sincpro/mobile-ui/Display";
 import { Form } from "@sincpro/mobile-ui/Form";
 import { Typography } from "@sincpro/mobile-ui/Typography";
@@ -148,7 +149,7 @@ const orders = defineCollection<Order>({
   order: "number",
   search: () => [...stored.values()],
 });
-const order = defineRecord<Order>({
+const order = defineRecord({
   meta: orderMeta,
   name: "Order",
   get: (id) => stored.get(id),
@@ -157,6 +158,12 @@ const order = defineRecord<Order>({
     const next = { ...stored.get(id)!, ...values };
     stored.set(id, next);
     return next;
+  },
+  commands: {
+    deliver: (one, { on }: { on: string }) => {
+      stored.set(one.id, { ...one, state: "delivered", deliver_on: on });
+      return `Recibo de ${one.number}`;
+    },
   },
 });
 
@@ -232,7 +239,8 @@ function WholeForm({
   return <RecordForm record={useRecord(order, opened.id)} trail={opened.trail} {...path} />;
 }
 
-/** Por partes: unas por el nombre de sus campos, otra dibujada por la pantalla. */
+/** Por partes: unas por el nombre de sus campos, otra dibujada por la pantalla. «Entregar» es lo que se
+ *  puede hacer con el pedido, que ya sabe cuál es: al terminar se vuelve a leer, sin perder lo escrito. */
 function FormByParts({
   opened,
   ...path
@@ -242,8 +250,19 @@ function FormByParts({
   onMove: (id: string) => void;
 }) {
   const record = useRecord(order, opened.id);
+  const { deliver } = record.commands;
   return (
     <RecordForm
+      actions={
+        record.record?.state === "delivered" ? undefined : (
+          <Actions.Button
+            disabled={deliver.busy}
+            onPress={() => void deliver.run({ on: "2027-01-02" })}
+            title="Entregar"
+            variant="link"
+          />
+        )
+      }
       record={record}
       sections={[
         {

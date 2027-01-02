@@ -96,7 +96,7 @@ const visitCollection = defineCollection<Visit>({
   search: (asked, call) =>
     commonBoundedContext.execute(new CommandSearchEntities(Visit, asked), call),
 });
-const visitRecord = defineRecord<Visit>({
+const visitRecord = defineRecord({
   meta: metaOf(Visit),
   name: "Visit",
   get: (id, call) => commonBoundedContext.execute(new CommandGetEntity(Visit, id), call),
@@ -105,6 +105,13 @@ const visitRecord = defineRecord<Visit>({
       new CommandCloseVisit(original.uuid!, original.version!, values as Partial<Visit>),
       call,
     ),
+  commands: {
+    close: ({ uuid, version }: Visit, { place }: { place: string }, call) =>
+      visitsBoundedContext.execute(
+        new CommandCloseVisit(uuid, version, { isDone: true, place }),
+        call,
+      ),
+  },
 });
 
 const closing: (() => Promise<void>)[] = [];
@@ -232,6 +239,33 @@ test("the form stores by the phone's use case, and leaves once it is told what i
   // Nothing typed, nothing asked.
   await after(() => now().gestures.leave?.());
   assert.deepEqual(told.slice(2), ["left"]);
+});
+
+test("what may be done with a visit is on it: the phone's use case, and the form reads what it left", async () => {
+  const visit = Visit.obj<Visit>({ place: "Quay", name: "Quay" });
+  await visits.save(visit);
+  const { now, after } = await mount(() => {
+    const record = useRecord(visitRecord, visit.uuid);
+    return { record, ...useRecordForm(record) };
+  });
+  let closed: Visit | undefined;
+  await after(async () => {
+    closed = await now().record.commands.close.run({ place: "North quay" });
+  });
+  assert.equal(closed?.describe(), "North quay ✓");
+  assert.equal(now().record.commands.close.busy, false);
+  assert.equal(now().shown.record?.describe(), "North quay ✓");
+
+  // Somebody stored it a moment before: the phone's own refusal, and theirs is read.
+  const theirs = await visits.get(visit.uuid);
+  theirs!.place = "Pier";
+  await after(async () => {
+    const { close } = now().record.commands;
+    await visits.save(theirs!);
+    await close.run({ place: "Quay" });
+  });
+  assert.ok(now().record.commands.close.error instanceof StaleAggregate);
+  assert.equal(now().shown.record?.place, "Pier");
 });
 
 test("somebody stored it since: nothing is overwritten, and reading theirs asks before losing what was typed", async () => {
