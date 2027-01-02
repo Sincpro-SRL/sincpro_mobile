@@ -164,6 +164,38 @@ Las filas son las instancias de la entidad, con sus métodos. Con `changes: { mo
 guarda otra pantalla, un cron o la sincronización se vuelve a leer solo. Una pantalla de la web escribe lo mismo con las
 operaciones de su servicio en lugar de estas funciones.
 
+La pantalla abre esa colección y dice qué pide siempre, en qué orden y qué se ve de cada una. La búsqueda, la página
+que sigue y el aviso cuando no hay señal ya están.
+
+```tsx
+/** Las que faltan cerrar de un cliente. Lo que la persona busque se suma a esto. */
+export function PendingVisits({
+  customer,
+  onOpen,
+}: {
+  customer: string;
+  onOpen: (visit: Visit) => void;
+}) {
+  const pending = useCollection(visits, {
+    criteria: {
+      all: [
+        ["customer_id", "=", customer],
+        ["isDone", "=", false],
+      ],
+    },
+    order: "place",
+    paging: "more",
+  });
+  return (
+    <CollectionList collection={pending} onOpen={onOpen} title="Por cerrar">
+      {({ place }) => <Display.ListItem title={place} />}
+    </CollectionList>
+  );
+}
+```
+
+Con una sola condición se escribe sola, `criteria: ["isDone", "=", false]`, y un campo que la visita no tiene no compila.
+
 ### La ficha, sola o por partes
 
 ```tsx
