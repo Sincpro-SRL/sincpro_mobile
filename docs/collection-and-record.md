@@ -410,9 +410,10 @@ export function VisitWithSales({ id, onBack, seeAll }: Opened & { seeAll: () => 
 
 ### Varios registros en una pantalla, con un solo guardado
 
-Cuál depende de cuál, en qué orden se guardan y qué quedó sin guardar lo resuelve `useAggregates`, el mismo de la web.
-`AggregatesScreen` lo dibuja. Cada registro viene de donde esté: aquí la visita es de las tablas del teléfono y el
-cliente, de un servicio.
+Cuál depende de cuál, en qué orden se guardan y qué quedó sin guardar lo resuelve `useAggregates`, el mismo de la web:
+[su página](https://github.com/Sincpro-SRL/sincpro_client_framework/blob/main/docs/records/aggregates.md) tiene todo lo
+que se le puede pedir. `AggregatesScreen` lo dibuja. Cada registro viene de donde esté: aquí la visita es de las tablas
+del teléfono y el cliente, de un servicio.
 
 ```tsx
 import { defineMeta, field } from "@sincpro/client-framework";

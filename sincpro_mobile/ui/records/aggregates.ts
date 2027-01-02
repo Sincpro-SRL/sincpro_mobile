@@ -1,8 +1,10 @@
-import type { Aggregates } from "@sincpro/client-framework/react";
-import { placeLabelsOf, refusalOf } from "@sincpro/client-framework/records";
+import {
+  aggregateNameOf,
+  type Aggregates,
+  missingOfAggregates,
+  refusalOfAggregates,
+} from "@sincpro/client-framework/react";
 import { useEffect, useRef, useState } from "react";
-
-import { issuesOf, nameAmongOthers } from "./words";
 
 /** How several records of one screen are, for their save to be drawn: nothing of who reads them. */
 export interface ShownAggregates {
@@ -29,40 +31,13 @@ export interface AggregatesGestures {
 }
 
 /** What is required and empty, or was stored by somebody else meanwhile: nothing travels until then. */
-function blockedOf({ pending, missing }: Aggregates): string | undefined {
-  const isSeveral = pending.length > 1;
+function blockedOf(aggregates: Aggregates): string | undefined {
+  const { pending } = aggregates;
   const changed = pending.find(({ edit }) => edit.conflict);
   if (changed)
-    return `${isSeveral ? nameAmongOthers(changed) : "El registro"} cambió. Recarga antes de guardar.`;
-  const lacking = missing.flatMap(({ reading, fields }) => {
-    const { meta, edit, locale } = reading;
-    const labels = placeLabelsOf(meta, fields, edit.values, locale);
-    return isSeveral
-      ? labels.map((label) => `${label} (${nameAmongOthers(reading)})`)
-      : labels;
-  });
-  return lacking.length > 0 ? `Falta: ${lacking.join(", ")}` : undefined;
-}
-
-/** What the last save left: the ones it stored, the one it did not, and why. */
-function whyOf({ outcome, pending }: Aggregates): string | undefined {
-  if (outcome === null || outcome.isComplete || pending.length === 0) return undefined;
-  const { refused, saved } = outcome;
-  const failure = refused?.edit.failure ?? outcome.failure;
-  const refusedFields = refused === null ? [] : issuesOf(refused);
-  const reason =
-    refusedFields.length > 0
-      ? refusedFields.map(({ label, message }) => `${label}: ${message}`).join(" ")
-      : failure == null
-        ? "Revisa los cambios e inténtalo de nuevo."
-        : refusalOf(failure);
-  const names = refused === null ? pending : [refused];
-  return [
-    saved.length > 0 ? `Se guardó ${saved.map(nameAmongOthers).join(", ")}.` : "",
-    `No se guardó ${names.map(nameAmongOthers).join(", ")}: ${reason}`,
-  ]
-    .join(" ")
-    .trim();
+    return `${pending.length > 1 ? aggregateNameOf(changed) : "El registro"} cambió. Recarga antes de guardar.`;
+  const missing = missingOfAggregates(aggregates);
+  return missing.length > 0 ? `Falta: ${missing.join(", ")}` : undefined;
 }
 
 /**
@@ -94,7 +69,7 @@ export function useAggregatesForm(
       dirty: isWaiting,
       saving,
       blocked: blockedOf(aggregates),
-      why: whyOf(aggregates),
+      why: refusalOfAggregates(aggregates) ?? undefined,
       asks: isAsking ? "leave" : undefined,
     },
     gestures: {

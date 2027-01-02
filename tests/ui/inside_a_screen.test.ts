@@ -8,7 +8,11 @@ import {
   useCollection,
   useRecord,
 } from "@sincpro/client-framework/react";
-import { defineRecord } from "@sincpro/client-framework/records";
+import {
+  defineRecord,
+  installClientCopy,
+  SPANISH_CLIENT_COPY_TU,
+} from "@sincpro/client-framework/records";
 import { readProblem } from "@sincpro/criteria";
 import { AggregatesScreen, CollectionList, RecordForm } from "@sincpro/mobile/ui/records";
 import { Display } from "@sincpro/mobile-ui/Display";
@@ -76,6 +80,9 @@ let receipts: Map<string, Receipt>;
 let delivery: Delivery;
 /** What was stored, in its order. */
 let stored: string[];
+// The language of whoever holds the phone, as an application installs it once.
+installClientCopy(SPANISH_CLIENT_COPY_TU);
+
 beforeEach(() => {
   orders = new Map([
     ["o-1", { id: "o-1", number: "P-0001", customer: "Ana", receipt_id: "r-1" }],
@@ -354,7 +361,7 @@ test("several records on one screen: one save for all, and it says whose is what
   assert.deepEqual(stored.slice(2), ["o-1"]);
   assert.equal(
     save().error,
-    "Se guardó Pedido P-0001. No se guardó Recibo R-0001: La caja está cerrada.",
+    "Se guardó: Pedido P-0001. No se guardó: Recibo R-0001. La caja está cerrada.",
   );
 
   // Going back asks; stored first, it leaves once everything is.
@@ -381,7 +388,7 @@ test("one that could not be stored first keeps them there, and the next save doe
   });
   assert.equal(
     only("Form.DirtyActions").error,
-    "No se guardó Recibo R-0001: La caja está cerrada.",
+    "No se guardó: Recibo R-0001. La caja está cerrada.",
   );
   await after(() => write("Pagador", "Eva"));
   await after(() => only("Form.DirtyActions").onSave());

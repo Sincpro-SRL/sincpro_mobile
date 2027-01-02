@@ -1,4 +1,5 @@
 import {
+  aggregateNameOf,
   type AggregateReading,
   AggregatesContext,
   type RecordReading,
@@ -25,7 +26,7 @@ import {
   type RecordViewProps,
 } from "./RecordView";
 import type { RecordSection } from "./sections";
-import { nameAmongOthers, titleOf } from "./words";
+import { titleOf } from "./words";
 
 /** A part of a form: its fields by their names, or drawn by the screen. */
 export interface RecordFormSection<T extends object> extends Omit<RecordSection, "fields"> {
@@ -178,7 +179,7 @@ function FormPart<T extends object>({
   const part = useId();
   const { shown, gestures } = useRecordForm(record, { onSaved });
   const drawn = useDrawnSections(record, sections, { isPart: true });
-  const name = title ?? nameAmongOthers(record);
+  const name = title ?? aggregateNameOf(record);
   const { unsaved, save } = record.edit;
   useEffect(() => {
     if (!unsaved) return;

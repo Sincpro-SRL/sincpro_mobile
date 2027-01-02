@@ -11,18 +11,6 @@ export function titleOf({ meta, record, locale }: Named): string {
   return (record === null ? null : nameHeldBy(meta, record, locale)) ?? nameOf(meta, locale);
 }
 
-/** What a record is called among others: «Factura F-118», or «Factura» while it is new. */
-export function nameAmongOthers({
-  isNew,
-  ...one
-}: Named & Pick<RecordReading<object>, "isNew">): string {
-  const model = nameOf(one.meta, one.locale);
-  const name = isNew ? model : titleOf(one);
-  return name.toLowerCase().startsWith(model.toLowerCase())
-    ? name
-    : `${model} ${name}`.trim();
-}
-
 /** What was refused of the fields, as the sections of a form place it. */
 export function issuesOf<T extends object>({
   edit,
